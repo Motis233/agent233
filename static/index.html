@@ -2436,7 +2436,35 @@ function renderTimeline() {
     window._tlView = null;   // 新任务重置缩放窗口
     tlPaint();
   }).catch(e => {
-    box.innerHTML = `<div class="empty">时间轴未生成（运行一次流水线后自动产出）<br><span style="font-size:.8rem;color:var(--slate)">${esc(e.message)}</span></div>`;
+    box.innerHTML = `<div class="empty">时间轴未生成（运行一次流水线后自动产出）<br>
+      <span style="font-size:.8rem;color:var(--slate)">${esc(e.message)}</span><br>
+      <button id="btn-tl-rebuild" style="margin-top:10px">🔄 按任务快照重建</button></div>`;
+    const rb = box.querySelector("#btn-tl-rebuild");
+    if (rb) rb.onclick = () => tlRebuild(rb);
+  });
+}
+function tlRebuild(btn) {
+  if (!CUR || !CUR.tid) return;
+  btn.disabled = true;
+  btn.textContent = "⏳ 重建中（拉取外部经典+LLM编年史，约1-3分钟）…";
+  api(`/api/tasks/${CUR.tid}/rebuild-timeline`, { method: "POST" }).then(() => {
+    const poll = setInterval(() => {
+      api(`/api/tasks/${CUR.tid}`).then(t => {
+        const rb2 = t.rebuild || {};
+        if (rb2.state === "done") { clearInterval(poll); renderTimeline(); }
+        else if (rb2.state === "error") {
+          clearInterval(poll);
+          btn.disabled = false;
+          btn.textContent = "🔄 重试重建";
+          box.querySelector(".empty").insertAdjacentHTML("beforeend",
+            `<div style="color:var(--red);font-size:.8rem;margin-top:6px">重建失败: ${esc(rb2.msg || "未知错误")}</div>`);
+        }
+      }).catch(() => {});
+    }, 4000);
+  }).catch(e => {
+    btn.disabled = false;
+    btn.textContent = "🔄 重试重建";
+    alert("重建提交失败: " + e.message);
   });
 }
 function tlPaint() {

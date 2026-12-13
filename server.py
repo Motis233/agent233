@@ -434,10 +434,54 @@ async def api_task(tid: str, request: Request):
         raise HTTPException(404, "任务不存在")
     info = {k: t.get(k) for k in
             ("id", "topic", "focus_keywords", "mode", "fast", "state", "submitted_at",
-             "finished_at", "hallucination_rate", "msg", "stage", "traceback")}
+             "finished_at", "hallucination_rate", "msg", "stage", "traceback",
+             "rebuild")}
     if t["state"] == "running":
         info["live"] = _read_status()     # 活跃任务附带实时状态
     return info
+
+
+_REBUILDING: set = set()          # 正在重建时间轴的任务id（防重复提交）
+
+
+def _rebuild_worker(tid: str) -> None:
+    """后台重建时间轴+语义关系（写回任务快照目录），状态入注册表供轮询"""
+    try:
+        from agents import timeline as _tl
+        _tl.rebuild_task(tid)
+        state = {"state": "done", "msg": ""}
+    except Exception as e:
+        state = {"state": "error", "msg": str(e)[:300]}
+    with _lock:
+        tasks = _load_tasks()
+        cur = _find(tasks, tid)
+        if cur:
+            cur["rebuild"] = state
+            _save_tasks(tasks)
+    _REBUILDING.discard(tid)
+
+
+@app.post("/api/tasks/{tid}/rebuild-timeline")
+async def api_rebuild_timeline(tid: str, request: Request):
+    """按任务快照重建 timeline.json + relations.json（老任务补数据）"""
+    _check_auth(request)
+    tasks = _load_tasks()
+    if not _find(tasks, tid):
+        raise HTTPException(404, "任务不存在")
+    if tid in _REBUILDING:
+        raise HTTPException(409, "该任务正在重建中，请稍候")
+    d = _task_dir(tid)
+    if not os.path.exists(os.path.join(d, "meta.json")):
+        raise HTTPException(400, "任务快照缺 meta.json，无法重建（请重跑流水线）")
+    _REBUILDING.add(tid)
+    with _lock:
+        tasks = _load_tasks()
+        cur = _find(tasks, tid)
+        if cur:
+            cur["rebuild"] = {"state": "running", "msg": ""}
+            _save_tasks(tasks)
+    threading.Thread(target=_rebuild_worker, args=(tid,), daemon=True).start()
+    return {"rebuilding": True}
 
 
 @app.post("/api/tasks/{tid}/cancel")
