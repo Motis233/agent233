@@ -78,6 +78,58 @@ _SNAPSHOT_FILES = [
 _lock = threading.Lock()          # 保护注册表读写与任务提交互斥
 _ACTIVE_PROCS: dict = {}          # tid -> Popen，取消接口据此即时终止进程
 
+# 快照文件名 → /result 产物键名（运行中分段展示与终态快照共用一套语义）
+_RESULT_KEY = {
+    "final_report.md": "report", "review_table.md": "review_table",
+    "papers.json": "papers", "paper_cards.json": "cards",
+    "review_results.json": "review", "conflicts.json": "conflicts",
+    "evidence_index.json": "evidence", "plan.json": "plan",
+    "meta.json": "meta", "glossary.json": "glossary",
+    "survey_summary.md": "survey_md", "blindspots.md": "blindspots",
+    "coverage_check.json": "coverage", "timeline.json": "timeline",
+    "relations.json": "relations",
+    "benchmark.json": "benchmark", "citation_graph.html": "graph",
+}
+
+
+def _run_started(tid: str) -> float | None:
+    """任务开始时间（epoch秒）。共享 DATA/OUTPUT 的产物跨运行持久存在，
+    新任务刚启动时那里还是上一次运行的旧文件——以 mtime 早于本次
+    submitted_at 判为残留，不算就绪（防止新任务开头显示旧任务内容）。"""
+    t = _find(_load_tasks(), tid)
+    s = t.get("submitted_at") if t else None
+    if not s:
+        return None
+    try:
+        return time.mktime(time.strptime(s, "%Y-%m-%d %H:%M:%S"))
+    except Exception:
+        return None
+
+
+def _is_current_run_file(path: str, started: float | None) -> bool:
+    """共享区文件是否属于本次运行（mtime 晚于任务提交时刻，5秒容差）。"""
+    if not os.path.exists(path):
+        return False
+    return started is None or os.path.getmtime(path) >= started - 5
+
+
+def _live_artifacts(tid: str) -> list[str]:
+    """运行中任务的已就绪产物键列表（分段展示的信号源）。
+
+    worker 边跑边把产物写进共享 DATA/OUTPUT（时间轴/语义边由
+    api_timeline/api_relations 端点单独读取），文件落盘即视为该段
+    就绪；注册表同时只允许一个 running 任务，共享区此刻必然属于
+    本次运行，不存在张冠李戴。任务目录里已有的文件也纳入。
+    """
+    d = _task_dir(tid)
+    started = _run_started(tid)
+    ready = []
+    for name, path in _SNAPSHOT_FILES:
+        if os.path.exists(os.path.join(d, name)) or \
+                _is_current_run_file(path, started):
+            ready.append(_RESULT_KEY[name])
+    return ready
+
 app = FastAPI(title="文献综述 Agent")
 
 
@@ -446,6 +498,7 @@ async def api_stream(tid: str, request: Request, pw: str = ""):
     def gen():
         offset = 0
         last_state = None
+        last_ready = None
         import time as _t
         deadline_idle = 0
         while True:
@@ -482,6 +535,15 @@ async def api_stream(tid: str, request: Request, pw: str = ""):
                                     "status_msg": st.get("msg")})
                 yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
                 last_state = state
+            # 2.5) 分段产物就绪推送：文件落盘即推送，前端边跑边展示，
+            #      不等全部阶段结束（ready集合发生变化才推，1秒轮询开销可忽略）
+            if state == "running":
+                cur_ready = _live_artifacts(tid)
+                if cur_ready and cur_ready != last_ready:
+                    yield ("data: "
+                           + json.dumps({"type": "ready", "ready": cur_ready},
+                                        ensure_ascii=False) + "\n\n")
+                    last_ready = cur_ready
             if state != "running":
                 yield f"data: {json.dumps({'type': 'end', 'state': state})}\n\n"
                 return
@@ -504,10 +566,29 @@ async def api_result(tid: str, request: Request):
     if not os.path.isdir(d):
         raise HTTPException(404, "任务无产物（尚未运行完成或快照丢失）")
     out: dict = {"id": tid}
-    # 只有成功任务才回产物：失败/终止任务的快照目录里可能残留
+    # 只有成功/运行中任务才回产物：失败/终止任务的快照目录里可能残留
     # 上一次运行留在共享 DATA/OUTPUT 的旧文件，回传会张冠李戴
     t = _find(_load_tasks(), tid)
-    if t is None or t.get("state") != "done":
+    if t is None or t.get("state") not in ("done", "running"):
+        return out
+    if t.get("state") == "running":
+        # 运行中任务：分段展示——共享区产物此刻就是本次运行的（唯一
+        # running 任务），直接按共享路径现读，返回目前已就绪的子集。
+        # mtime早于本次提交的文件是上一次运行的残留，不回传防串台
+        started = _run_started(tid)
+        for name, path in _SNAPSHOT_FILES:
+            # citation_graph.html 不入包（前端走 /graph 端点取文件，
+            # 内联vis.js后有数百KB，没必要塞进JSON）
+            if name == "citation_graph.html" or \
+                    not _is_current_run_file(path, started):
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    txt = f.read()
+                out[_RESULT_KEY[name]] = (
+                    json.loads(txt) if name.endswith(".json") else txt)
+            except Exception:
+                continue
         return out
     files = {"report": "final_report.md", "review_table": "review_table.md",
              "papers": "papers.json", "cards": "paper_cards.json",
@@ -675,7 +756,14 @@ async def api_graph(tid: str, request: Request):
     _check_auth(request)
     p = os.path.join(_task_dir(tid), "citation_graph.html")
     if not os.path.exists(p):
-        raise HTTPException(404, "该任务没有引用图谱")
+        # 运行中任务：快照尚未生成，回退共享区当前产物（分段展示实时预览）
+        t = _find(_load_tasks(), tid)
+        sp = os.path.join(OUTPUT, "citation_graph.html")
+        if t and t.get("state") == "running" and \
+                _is_current_run_file(sp, _run_started(tid)):
+            p = sp
+        else:
+            raise HTTPException(404, "该任务没有引用图谱")
     return FileResponse(p, media_type="text/html")
 
 
@@ -683,18 +771,19 @@ async def api_graph(tid: str, request: Request):
 async def api_timeline(tid: str, request: Request):
     """P1-1阶段1: 研究时间轴JSON。
 
-    完成任务读快照（历史可查回）；运行中任务直读共享文件（实时预览）；
-    其他情况（旧任务/失败任务）不兜底共享文件——防止张冠李戴。
+    完成任务读快照（历史可查回）；运行中任务直读共享文件（实时预览，
+    且mtime须属于本次运行——旧运行残留不算）；其他情况（旧任务/失败
+    任务）不兜底共享文件——防止张冠李戴。
     """
     _check_auth(request)
     snap = os.path.join(_task_dir(tid), "timeline.json")
     if os.path.exists(snap):
         return FileResponse(snap, media_type="application/json")
     t = _find(_load_tasks(), tid)
-    if t and t.get("state") == "running" and os.path.exists(
-            os.path.join(DATA, "timeline.json")):
-        return FileResponse(os.path.join(DATA, "timeline.json"),
-                            media_type="application/json")
+    sp = os.path.join(DATA, "timeline.json")
+    if t and t.get("state") == "running" and \
+            _is_current_run_file(sp, _run_started(tid)):
+        return FileResponse(sp, media_type="application/json")
     raise HTTPException(404, "该任务没有时间轴数据")
 
 
@@ -706,10 +795,10 @@ async def api_relations(tid: str, request: Request):
     if os.path.exists(snap):
         return FileResponse(snap, media_type="application/json")
     t = _find(_load_tasks(), tid)
-    if t and t.get("state") == "running" and os.path.exists(
-            os.path.join(DATA, "relations.json")):
-        return FileResponse(os.path.join(DATA, "relations.json"),
-                            media_type="application/json")
+    sp = os.path.join(DATA, "relations.json")
+    if t and t.get("state") == "running" and \
+            _is_current_run_file(sp, _run_started(tid)):
+        return FileResponse(sp, media_type="application/json")
     raise HTTPException(404, "该任务没有语义关系数据")
 
 
