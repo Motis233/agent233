@@ -1378,6 +1378,14 @@ function renderStages(curStage) {
 
 function connectSSE(id) {
   const url = "/api/tasks/" + id + "/stream" + (pw ? "?pw=" + encodeURIComponent(pw) : "");
+  let liveEntered = false;      // 本连接是否已进入分段结果视图
+  const enterLive = () => {
+    if (liveEntered) return;
+    liveEntered = true;
+    api("/api/tasks/" + id)
+      .then(t => showResult(id, t, true))
+      .catch(() => { liveEntered = false; });
+  };
   es = new EventSource(url);
   es.onmessage = (e) => {
     const d = JSON.parse(e.data);
@@ -1391,17 +1399,14 @@ function connectSSE(id) {
       if (d.stage && STAGES.includes(d.stage)) renderStages(d.stage);
     } else if (d.type === "state" && d.state === "running" && d.stage) {
       renderStages(d.stage);
+      enterLive();               // 任务一开始就出分段结果界面（全部"生成中"）
     } else if (d.type === "ready" && Array.isArray(d.ready)) {
       // 分段展示信号：产物落盘即推送（worker边跑边写共享区）
       const fresh = d.ready.filter(k => !READY.has(k));
       if (!fresh.length) return;
       d.ready.forEach(k => READY.add(k));
-      if (!LIVE) {
-        // 首批产物就绪 → 进入分段结果视图（进度面板保留，边跑边看）
-        api("/api/tasks/" + id)
-          .then(t => showResult(id, t, true))
-          .catch(() => {});
-      } else {
+      enterLive();               // 首个产物就绪兜底入口（state事件异常丢失时）
+      if (LIVE) {
         api(`/api/tasks/${id}/result`).then(r => {
           if (CUR) { CUR.r = r; renderLiveSections(fresh); }
         }).catch(() => {});
