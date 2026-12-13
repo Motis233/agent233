@@ -25,7 +25,7 @@ body { font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, san
        color: var(--ink); font-size: 14px;
        /* 长英文词/URL/公式允许折行，不再把布局撑出横向滚动条 */
        overflow-wrap: break-word; }
-.wrap { max-width: 1200px; margin: 0 auto; padding: 20px 16px 32px; }
+.wrap { max-width: 1560px; margin: 0 auto; padding: 20px 16px 32px; }
 header { display: flex; align-items: center; gap: 12px; padding: 4px 0 18px; }
 header h1 { font-size: 20px; letter-spacing: .2px;
             background: var(--brand-grad); -webkit-background-clip: text;
@@ -40,7 +40,7 @@ header .sub { color: var(--muted); font-size: 12.5px; }
 @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .55 } }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
 
-.layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
+.layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
 .card { background: var(--card); border: 1px solid var(--border);
         border-radius: 14px; padding: 16px; box-shadow: var(--shadow);
         animation: fadeUp .3s ease both; }
@@ -96,7 +96,7 @@ button:active { transform: scale(.98); }
                  animation: pulse 1.8s ease-in-out infinite; }
 .stage-chip.done-chip { color: var(--green); border-color: #a7f3d0; background: var(--green-lt); }
 .stage-chip.done-chip::before { content: "✓ "; font-weight: 700; }
-#logs { height: 230px; overflow-y: auto; overflow-x: auto; background: #0b1220; color: #93a4c4;
+#logs { height: 300px; overflow-y: auto; overflow-x: auto; background: #0b1220; color: #93a4c4;
         border-radius: 10px; padding: 12px 14px; font-family: Consolas, "Cascadia Mono", monospace;
         font-size: 12px; line-height: 1.75; border: 1px solid #1e2a44; }
 #logs .st { color: #a5b4fc; font-weight: 700; }
@@ -108,7 +108,17 @@ button:active { transform: scale(.98); }
 .tabs button:hover { color: var(--brand); background: var(--brand-lt); }
 .tabs button.on { color: var(--brand); border-bottom-color: var(--brand); font-weight: 700;
                   background: transparent; }
-.tab-body { padding-top: 14px; max-height: 560px; overflow-y: auto; }
+/* 其他功能下拉菜单（收纳次要标签页） */
+.more-wrap { position: relative; flex: none; }
+.more-menu { position: absolute; top: calc(100% + 2px); left: 0; background: var(--card);
+             border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg);
+             min-width: 168px; padding: 6px; z-index: 60; display: none; }
+.more-menu.open { display: block; animation: fadeUp .15s ease both; }
+.more-menu button { display: block; width: 100%; text-align: left; padding: 8px 12px;
+                    border-radius: 8px; background: none; border: none;
+                    color: var(--ink); font-weight: 500; white-space: nowrap; }
+.more-menu button:hover { background: var(--brand-lt); color: var(--brand); }
+.tab-body { padding-top: 14px; max-height: calc(100vh - 250px); overflow-y: auto; }
 .md { line-height: 1.85; }
 .md h1, .md h2 { border-bottom: 1px solid var(--border); padding-bottom: 6px; margin: 16px 0 10px; }
 .md h3 { margin: 14px 0 6px; }
@@ -667,18 +677,23 @@ iframe { width: 100%; height: 540px; border: 1px solid var(--border); border-rad
         </div>
         <div class="tabs">
           <button data-tab="search" class="on">🔍 检索结果</button>
-          <button data-tab="timeline">🕐 时间轴</button>
           <button data-tab="cards">📄 信息卡片</button>
-          <button data-tab="review">✅ 核验明细</button>
-          <button data-tab="qa">💬 可信问答</button>
           <button data-tab="assist">🤖 AI助手</button>
           <button data-tab="survey">📚 综述总结</button>
-          <button data-tab="blind">🎯 盲区与覆盖</button>
-          <button data-tab="conflicts">⚡ 矛盾与张力</button>
           <button data-tab="table">📊 综述表格</button>
-          <button data-tab="graph">🕸 引用图谱</button>
           <button data-tab="reader">📚 论文原文</button>
           <button data-tab="compare">⚔️ 对比阅读</button>
+          <div class="more-wrap">
+            <button id="tab-more-btn">🧰 其他功能 ▾</button>
+            <div class="more-menu" id="more-menu">
+              <button data-tab="timeline">🕐 时间轴</button>
+              <button data-tab="review">✅ 核验明细</button>
+              <button data-tab="qa">💬 可信问答</button>
+              <button data-tab="blind">🎯 盲区与覆盖</button>
+              <button data-tab="conflicts">⚡ 矛盾与张力</button>
+              <button data-tab="graph">🕸 引用图谱</button>
+            </div>
+          </div>
           <button data-tab="guide">📖 新手指南</button>
         </div>
         <div class="tab-body" id="tab-search"></div>
@@ -2823,7 +2838,7 @@ function renderCmpBody() {
 }
 
 /* tabs 切换（含懒加载标签页） */
-document.querySelectorAll(".tabs button").forEach(b => {
+document.querySelectorAll(".tabs button[data-tab]").forEach(b => {
   b.onclick = () => {
     document.querySelectorAll(".tabs button").forEach(x => x.classList.remove("on"));
     document.querySelectorAll(".tab-body").forEach(x => x.classList.add("hidden"));
@@ -2836,6 +2851,26 @@ document.querySelectorAll(".tabs button").forEach(b => {
     else if (tab === "compare") renderCompare();
     else if (tab === "timeline") renderTimeline();
     else if (tab === "graph") renderGraph();
+  };
+});
+
+/* 其他功能下拉菜单：收纳次要标签页，点选后内容显示在主区 */
+const moreBtn = $("#tab-more-btn"), moreMenu = $("#more-menu");
+moreBtn.onclick = e => { e.stopPropagation(); moreMenu.classList.toggle("open"); };
+document.addEventListener("click", e => {
+  if (!moreMenu.contains(e.target)) moreMenu.classList.remove("open");
+});
+moreMenu.querySelectorAll("button").forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach(x => x.classList.remove("on"));
+    document.querySelectorAll(".tab-body").forEach(x => x.classList.add("hidden"));
+    moreBtn.classList.add("on");
+    $("#tab-" + b.dataset.tab).classList.remove("hidden");
+    const tab = b.dataset.tab;
+    if (tab === "qa") { renderQa(); loadPool(); }
+    else if (tab === "timeline") renderTimeline();
+    else if (tab === "graph") renderGraph();
+    moreMenu.classList.remove("open");
   };
 });
 
