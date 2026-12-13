@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 
@@ -48,14 +49,29 @@ class Cancelled(Exception):
     """用户请求终止(worker在阶段边界主动抛出, 成果已保存)"""
 
 
+# 状态文件写锁(2026-12-13): 尾部三段并行后, 多线程同时log()→
+# write_status()争抢同一个.tmp文件名——A线程刚打开tmp写入, B线程的
+# os.replace把它改名走, Windows对打开中的文件replace直接PermissionError,
+# 且异常恰好发生在except兜底的log里→逃出"不影响流水线"的保护整跑失败。
+_status_lock = threading.Lock()
+
+
 def write_status(state: str, stage: str = "", msg: str = "", **extra):
-    """原子性写状态文件(先写临时文件再替换, 防止读到半个JSON)"""
+    """原子性写状态文件(先写临时文件再替换, 防止读到半个JSON)。
+
+    并行线程安全: 锁内完成 tmp写+替换; 即便磁盘/杀软瞬时占用导致
+    写失败也只降级跳过——状态文件只是UI进度信号, 不值得赔上整跑。"""
     payload = {"state": state, "stage": stage, "msg": msg,
                "ts": time.strftime("%H:%M:%S"), **extra}
     tmp = STATUS_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, STATUS_FILE)
+    try:
+        with _status_lock:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, STATUS_FILE)
+    except OSError as _e:
+        print(f"[worker] 状态文件写入失败(忽略, 不阻断流水线): {_e}",
+              flush=True)
 
 
 def log(msg: str, stage: str = "", state: str = "running", **extra):
