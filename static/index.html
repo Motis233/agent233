@@ -1391,9 +1391,24 @@ function connectSSE(id) {
       if (d.stage && STAGES.includes(d.stage)) renderStages(d.stage);
     } else if (d.type === "state" && d.state === "running" && d.stage) {
       renderStages(d.stage);
+    } else if (d.type === "ready" && Array.isArray(d.ready)) {
+      // 分段展示信号：产物落盘即推送（worker边跑边写共享区）
+      const fresh = d.ready.filter(k => !READY.has(k));
+      if (!fresh.length) return;
+      d.ready.forEach(k => READY.add(k));
+      if (!LIVE) {
+        // 首批产物就绪 → 进入分段结果视图（进度面板保留，边跑边看）
+        api("/api/tasks/" + id)
+          .then(t => showResult(id, t, true))
+          .catch(() => {});
+      } else {
+        api(`/api/tasks/${id}/result`).then(r => {
+          if (CUR) { CUR.r = r; renderLiveSections(fresh); }
+        }).catch(() => {});
+      }
     } else if (d.type === "end") {
       es.close(); es = null;
-      selectTask(id);          // 终态：刷新并展示结果
+      selectTask(id);          // 终态：刷新并展示完整结果
     }
   };
   es.onerror = () => { /* 断线由浏览器自动重连 */ };
@@ -1417,6 +1432,53 @@ const SORTS = ["🎯 综合推荐", "🤖 相关优先", "🔥 经典优先", "�
 const CLAIM_TC = {method: "🔵 方法", result: "🟢 结果", limitation: "🟠 局限"};
 let EVLOOKUP = {};
 
+/* ---- 分段展示（2026-12-13）：运行完一段就展示一段，不等全部结束 ---- */
+let LIVE = false;               // true=运行中分段结果视图
+const READY = new Set();        // 已就绪产物键（SSE ready事件维护）
+const RENDERED = new Set();     // 分段模式下已渲染过的标签页
+const SECTION_FN = {
+  search: renderSearch, cards: renderCards, review: renderReview,
+  survey: renderSurvey, blind: renderBlind, conflicts: renderConflicts,
+  table: renderTable, graph: renderGraph, timeline: renderTimeline,
+};
+const SECTION_LABEL = {search: "检索结果", cards: "信息卡片", review: "核验明细",
+  survey: "综述总结", blind: "盲区与覆盖", conflicts: "矛盾与张力",
+  table: "综述表格", graph: "引用图谱", timeline: "时间轴"};
+// /result 产物键 → 标签页（一个产物键可能驱动多个标签）
+const KEY2SEC = {papers: "search", meta: "search", plan: "search",
+  cards: "cards", review: "review", conflicts: "conflicts",
+  review_table: "table", survey_md: "survey", blindspots: "blind",
+  timeline: "timeline", relations: "graph", graph: "graph"};
+const pendingTip = (label) =>
+  `<div class="empty">⏳ <b>${esc(label)}</b> 生成中——该阶段完成后自动在此展示，无需等全部结束</div>`;
+
+function renderLiveSections(fresh) {
+  /* 分段渲染：只渲染就绪且未渲染过（或本次新就绪）的段；
+     未就绪的段放占位提示。fresh=本次新就绪的产物键。 */
+  const r = CUR.r || {};
+  const has = k => r[k] != null && r[k] !== "";
+  const avail = {
+    search: has("meta") || has("papers"),
+    cards: has("cards"), review: has("review"), survey: has("survey_md"),
+    blind: has("blindspots"), conflicts: has("conflicts"),
+    table: has("review_table"),
+    graph: READY.has("graph") || READY.has("relations"),
+    timeline: has("timeline") || READY.has("timeline"),
+  };
+  const freshSec = new Set();
+  (fresh || []).forEach(k => { const s = KEY2SEC[k]; if (s) freshSec.add(s); });
+  Object.entries(SECTION_FN).forEach(([name, fn]) => {
+    if (avail[name]) {
+      if (!RENDERED.has(name) || freshSec.has(name)) {
+        RENDERED.add(name);
+        try { fn(); } catch (e) { /* 单段渲染失败不阻塞其他段 */ }
+      }
+    } else if (!RENDERED.has(name)) {
+      $("#tab-" + name).innerHTML = pendingTip(SECTION_LABEL[name]);
+    }
+  });
+}
+
 function pwq() { return pw ? "?pw=" + encodeURIComponent(pw) : ""; }
 function metaList() {
   if (CUR.r.meta && CUR.r.meta.length) return CUR.r.meta;
@@ -1429,16 +1491,16 @@ function downloadText(name, text) {
   a.download = name; a.click(); URL.revokeObjectURL(a.href);
 }
 
-async function showResult(id, t) {
+async function showResult(id, t, live = false) {
   $("#placeholder").classList.add("hidden");
-  $("#progress-panel").classList.add("hidden");
+  if (!live) $("#progress-panel").classList.add("hidden");
   $("#bridge-panel").classList.add("hidden");
   const p = $("#result-panel");
   p.classList.remove("hidden");
   $("#btn-back-bridge").classList.toggle("hidden", !BRIDGE);
   $("#res-topic").textContent = t.topic;
-  $("#res-badge").className = "badge " + t.state;
-  $("#res-badge").textContent = stateText(t.state);
+  $("#res-badge").className = "badge " + (live ? "running" : t.state);
+  $("#res-badge").textContent = stateText(t.state) + (live ? " · 分段展示" : "");
   const hb = $("#res-hallu");
   if (t.hallucination_rate != null) {
     hb.classList.remove("hidden");
@@ -1448,7 +1510,7 @@ async function showResult(id, t) {
 
   // 失败/终止诊断：显示原因横幅 + 可展开的运行日志尾部
   const eb = $("#res-err");
-  if (t.state === "error" || t.state === "cancelled") {
+  if (!live && (t.state === "error" || t.state === "cancelled")) {
     eb.classList.remove("hidden");
     eb.querySelector(".err-banner").textContent =
       "失败原因: " + (t.msg || stateText(t.state));
@@ -1467,8 +1529,16 @@ async function showResult(id, t) {
   assistHistory = []; assistInited = false;
   surveyText = ""; searchSort = 0; EVLOOKUP = {};
 
-  renderSearch(); renderCards(); renderReview();
-  renderSurvey(); renderBlind(); renderConflicts(); renderTable(); renderGraph(); renderGuide(); renderTimeline();
+  if (live) {
+    // 分段展示：只渲染已就绪的段，其余放占位提示
+    LIVE = true;
+    RENDERED.clear();
+    renderLiveSections([]);
+  } else {
+    READY.clear(); RENDERED.clear(); LIVE = false;
+    renderSearch(); renderCards(); renderReview();
+    renderSurvey(); renderBlind(); renderConflicts(); renderTable(); renderGraph(); renderGuide(); renderTimeline();
+  }
 
   // 统计条
   const revRows = Array.isArray(r.review) ? r.review : [];
