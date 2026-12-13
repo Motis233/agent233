@@ -22,16 +22,16 @@ body { font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, san
        background-image: radial-gradient(1200px 400px at 80% -80px, rgba(124,58,237,.07), transparent),
                          radial-gradient(900px 320px at 8% -60px, rgba(79,70,229,.06), transparent);
        background-repeat: no-repeat;
-       color: var(--ink); font-size: 14px;
+       color: var(--ink); font-size: 15px;
        /* 长英文词/URL/公式允许折行，不再把布局撑出横向滚动条 */
        overflow-wrap: break-word; }
-.wrap { max-width: 1200px; margin: 0 auto; padding: 20px 16px 32px; }
+.wrap { max-width: 1560px; margin: 0 auto; padding: 20px 16px 32px; }
 header { display: flex; align-items: center; gap: 12px; padding: 4px 0 18px; }
-header h1 { font-size: 20px; letter-spacing: .2px;
+header h1 { font-size: 23px; letter-spacing: .2px;
             background: var(--brand-grad); -webkit-background-clip: text;
             background-clip: text; color: transparent; }
-header .sub { color: var(--muted); font-size: 12.5px; }
-.badge { font-size: 12px; padding: 2.5px 11px; border-radius: 999px;
+header .sub { color: var(--muted); font-size: 13.5px; }
+.badge { font-size: 13px; padding: 3px 12px; border-radius: 999px;
          border: 1px solid transparent; font-weight: 600; }
 .badge.running { background: var(--amber-lt); color: var(--amber);
                  border-color: #fcd34d; animation: pulse 1.6s ease-in-out infinite; }
@@ -40,7 +40,7 @@ header .sub { color: var(--muted); font-size: 12.5px; }
 @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .55 } }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
 
-.layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
+.layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
 .card { background: var(--card); border: 1px solid var(--border);
         border-radius: 14px; padding: 16px; box-shadow: var(--shadow);
         animation: fadeUp .3s ease both; }
@@ -80,14 +80,14 @@ button:active { transform: scale(.98); }
 .task-item:hover { border-color: #c7d2fe; transform: translateY(-1px); }
 .task-item.active { border-color: var(--brand); background: var(--brand-lt);
                     box-shadow: inset 3px 0 0 var(--brand); }
-.task-item .t { font-size: 13px; font-weight: 600; overflow: hidden;
+.task-item .t { font-size: 14px; font-weight: 600; overflow: hidden;
                 text-overflow: ellipsis; white-space: nowrap; }
-.task-item .m { font-size: 11px; color: var(--muted); margin-top: 4px; display: flex;
+.task-item .m { font-size: 12px; color: var(--muted); margin-top: 4px; display: flex;
                 align-items: center; gap: 5px; flex-wrap: wrap; }
 
 /* 右栏：进度 + 结果 */
 #stage-bar { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0; }
-.stage-chip { font-size: 12px; padding: 4.5px 13px; border-radius: 999px;
+.stage-chip { font-size: 13px; padding: 5px 14px; border-radius: 999px;
               background: var(--bg); border: 1px solid var(--border); color: var(--muted);
               transition: all .2s; }
 .stage-chip.on { background: var(--brand-lt); border-color: var(--brand);
@@ -96,19 +96,30 @@ button:active { transform: scale(.98); }
                  animation: pulse 1.8s ease-in-out infinite; }
 .stage-chip.done-chip { color: var(--green); border-color: #a7f3d0; background: var(--green-lt); }
 .stage-chip.done-chip::before { content: "✓ "; font-weight: 700; }
-#logs { height: 230px; overflow-y: auto; overflow-x: auto; background: #0b1220; color: #93a4c4;
+#logs { height: 300px; overflow-y: auto; overflow-x: auto; background: #0b1220; color: #93a4c4;
         border-radius: 10px; padding: 12px 14px; font-family: Consolas, "Cascadia Mono", monospace;
-        font-size: 12px; line-height: 1.75; border: 1px solid #1e2a44; }
+        font-size: 13px; line-height: 1.75; border: 1px solid #1e2a44; }
 #logs .st { color: #a5b4fc; font-weight: 700; }
 .tabs { display: flex; gap: 2px; margin-top: 16px; border-bottom: 1px solid var(--border);
-        overflow-x: auto; scrollbar-width: thin; }
-.tabs button { background: none; border: none; padding: 9px 13px; color: var(--slate);
+        flex-wrap: wrap; }
+.tabs button { background: none; border: none; padding: 10px 15px; color: var(--slate);
                border-bottom: 2.5px solid transparent; border-radius: 8px 8px 0 0;
                font-weight: 500; white-space: nowrap; flex: none; }
 .tabs button:hover { color: var(--brand); background: var(--brand-lt); }
 .tabs button.on { color: var(--brand); border-bottom-color: var(--brand); font-weight: 700;
                   background: transparent; }
-.tab-body { padding-top: 14px; max-height: 560px; overflow-y: auto; }
+/* 其他功能下拉菜单（收纳次要标签页） */
+.more-wrap { position: relative; flex: none; }
+.more-menu { position: absolute; top: calc(100% + 2px); left: 0; background: var(--card);
+             border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg);
+             padding: 8px; z-index: 60; display: none;
+             grid-template-columns: repeat(3, auto); gap: 2px 6px; width: max-content; }
+.more-menu.open { display: grid; animation: fadeUp .15s ease both; }
+.more-menu button { display: block; text-align: left; padding: 8px 14px;
+                    border-radius: 8px; background: none; border: none;
+                    color: var(--ink); font-weight: 500; white-space: nowrap; }
+.more-menu button:hover { background: var(--brand-lt); color: var(--brand); }
+.tab-body { padding-top: 14px; max-height: calc(100vh - 300px); overflow-y: auto; }
 .md { line-height: 1.85; }
 .md h1, .md h2 { border-bottom: 1px solid var(--border); padding-bottom: 6px; margin: 16px 0 10px; }
 .md h3 { margin: 14px 0 6px; }
@@ -130,12 +141,12 @@ button:active { transform: scale(.98); }
         border-radius: 12px; padding: 10px 12px; text-align: center;
         box-shadow: var(--shadow); transition: transform .15s, box-shadow .15s; }
 .stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
-.stat .v { font-size: 19px; font-weight: 800;
+.stat .v { font-size: 22px; font-weight: 800;
            background: var(--brand-grad); -webkit-background-clip: text;
            background-clip: text; color: transparent; }
 .stat .v.bad { background: linear-gradient(135deg, #b91c1c, #ef4444);
                -webkit-background-clip: text; background-clip: text; color: transparent; }
-.stat .k { font-size: 11px; color: var(--muted); margin-top: 3px; }
+.stat .k { font-size: 12px; color: var(--muted); margin-top: 3px; }
 
 /* 论文卡片 */
 .paper-card { display: flex; align-items: center; gap: 12px; border: 1px solid var(--border);
@@ -143,12 +154,12 @@ button:active { transform: scale(.98); }
   transition: border-color .15s, box-shadow .15s, transform .12s; }
 .paper-card:hover { border-color: var(--brand); box-shadow: var(--shadow-lg);
                     transform: translateY(-1px); }
-.paper-num { width: 28px; height: 28px; border-radius: 9px; background: var(--brand-grad);
+.paper-num { width: 30px; height: 30px; border-radius: 9px; background: var(--brand-grad);
   color: #fff; font-weight: 700; display: flex; align-items: center;
   justify-content: center; font-size: 12.5px; flex: none; }
 .paper-main { flex: 1; min-width: 0; }
-.paper-title { font-size: 13.5px; font-weight: 600; line-height: 1.5; }
-.paper-meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.paper-title { font-size: 15px; font-weight: 600; line-height: 1.5; }
+.paper-meta { font-size: 13px; color: var(--muted); margin-top: 3px; }
 .pdf-btn { flex: none; font-size: 12px; font-weight: 700; color: var(--brand);
   background: var(--brand-lt); border: 1px solid #c7d2fe; border-radius: 9px;
   padding: 5px 14px; text-decoration: none; transition: all .15s; }
@@ -161,7 +172,7 @@ button:active { transform: scale(.98); }
 .conf-card:hover { border-color: #c7d2fe; }
 .conf-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   margin-bottom: 10px; }
-.pill { font-size: 12px; font-weight: 700; padding: 2.5px 11px; border-radius: 999px;
+.pill { font-size: 13px; font-weight: 700; padding: 3px 12px; border-radius: 999px;
   white-space: nowrap; border: 1px solid transparent; }
 .pill.bad { background: var(--red-lt); color: var(--red); border-color: #fecaca; }
 .pill.warn { background: var(--amber-lt); color: var(--amber); border-color: #fcd34d; }
@@ -667,19 +678,24 @@ iframe { width: 100%; height: 540px; border: 1px solid var(--border); border-rad
         </div>
         <div class="tabs">
           <button data-tab="search" class="on">🔍 检索结果</button>
-          <button data-tab="timeline">🕐 时间轴</button>
           <button data-tab="cards">📄 信息卡片</button>
-          <button data-tab="review">✅ 核验明细</button>
-          <button data-tab="qa">💬 可信问答</button>
           <button data-tab="assist">🤖 AI助手</button>
           <button data-tab="survey">📚 综述总结</button>
-          <button data-tab="blind">🎯 盲区与覆盖</button>
-          <button data-tab="conflicts">⚡ 矛盾与张力</button>
           <button data-tab="table">📊 综述表格</button>
+          <button data-tab="timeline">🕐 时间轴</button>
           <button data-tab="graph">🕸 引用图谱</button>
           <button data-tab="reader">📚 论文原文</button>
-          <button data-tab="compare">⚔️ 对比阅读</button>
-          <button data-tab="guide">📖 新手指南</button>
+          <div class="more-wrap">
+            <button id="tab-more-btn">🧰 其他功能 ▾</button>
+            <div class="more-menu" id="more-menu">
+              <button data-tab="compare">⚔️ 对比阅读</button>
+              <button data-tab="review">✅ 核验明细</button>
+              <button data-tab="qa">💬 可信问答</button>
+              <button data-tab="blind">🎯 盲区与覆盖</button>
+              <button data-tab="conflicts">⚡ 矛盾与张力</button>
+              <button data-tab="guide">📖 新手指南</button>
+            </div>
+          </div>
         </div>
         <div class="tab-body" id="tab-search"></div>
         <div class="tab-body hidden" id="tab-timeline"></div>
@@ -1378,6 +1394,14 @@ function renderStages(curStage) {
 
 function connectSSE(id) {
   const url = "/api/tasks/" + id + "/stream" + (pw ? "?pw=" + encodeURIComponent(pw) : "");
+  let liveEntered = false;      // 本连接是否已进入分段结果视图
+  const enterLive = () => {
+    if (liveEntered) return;
+    liveEntered = true;
+    api("/api/tasks/" + id)
+      .then(t => showResult(id, t, true))
+      .catch(() => { liveEntered = false; });
+  };
   es = new EventSource(url);
   es.onmessage = (e) => {
     const d = JSON.parse(e.data);
@@ -1391,9 +1415,21 @@ function connectSSE(id) {
       if (d.stage && STAGES.includes(d.stage)) renderStages(d.stage);
     } else if (d.type === "state" && d.state === "running" && d.stage) {
       renderStages(d.stage);
+      enterLive();               // 任务一开始就出分段结果界面（全部"生成中"）
+    } else if (d.type === "ready" && Array.isArray(d.ready)) {
+      // 分段展示信号：产物落盘即推送（worker边跑边写共享区）
+      const fresh = d.ready.filter(k => !READY.has(k));
+      if (!fresh.length) return;
+      d.ready.forEach(k => READY.add(k));
+      enterLive();               // 首个产物就绪兜底入口（state事件异常丢失时）
+      if (LIVE) {
+        api(`/api/tasks/${id}/result`).then(r => {
+          if (CUR) { CUR.r = r; renderLiveSections(fresh); }
+        }).catch(() => {});
+      }
     } else if (d.type === "end") {
       es.close(); es = null;
-      selectTask(id);          // 终态：刷新并展示结果
+      selectTask(id);          // 终态：刷新并展示完整结果
     }
   };
   es.onerror = () => { /* 断线由浏览器自动重连 */ };
@@ -1417,6 +1453,53 @@ const SORTS = ["🎯 综合推荐", "🤖 相关优先", "🔥 经典优先", "�
 const CLAIM_TC = {method: "🔵 方法", result: "🟢 结果", limitation: "🟠 局限"};
 let EVLOOKUP = {};
 
+/* ---- 分段展示（2026-12-13）：运行完一段就展示一段，不等全部结束 ---- */
+let LIVE = false;               // true=运行中分段结果视图
+const READY = new Set();        // 已就绪产物键（SSE ready事件维护）
+const RENDERED = new Set();     // 分段模式下已渲染过的标签页
+const SECTION_FN = {
+  search: renderSearch, cards: renderCards, review: renderReview,
+  survey: renderSurvey, blind: renderBlind, conflicts: renderConflicts,
+  table: renderTable, graph: renderGraph, timeline: renderTimeline,
+};
+const SECTION_LABEL = {search: "检索结果", cards: "信息卡片", review: "核验明细",
+  survey: "综述总结", blind: "盲区与覆盖", conflicts: "矛盾与张力",
+  table: "综述表格", graph: "引用图谱", timeline: "时间轴"};
+// /result 产物键 → 标签页（一个产物键可能驱动多个标签）
+const KEY2SEC = {papers: "search", meta: "search", plan: "search",
+  cards: "cards", review: "review", conflicts: "conflicts",
+  review_table: "table", survey_md: "survey", blindspots: "blind",
+  timeline: "timeline", relations: "graph", graph: "graph"};
+const pendingTip = (label) =>
+  `<div class="empty">⏳ <b>${esc(label)}</b> 生成中——该阶段完成后自动在此展示，无需等全部结束</div>`;
+
+function renderLiveSections(fresh) {
+  /* 分段渲染：只渲染就绪且未渲染过（或本次新就绪）的段；
+     未就绪的段放占位提示。fresh=本次新就绪的产物键。 */
+  const r = CUR.r || {};
+  const has = k => r[k] != null && r[k] !== "";
+  const avail = {
+    search: has("meta") || has("papers"),
+    cards: has("cards"), review: has("review"), survey: has("survey_md"),
+    blind: has("blindspots"), conflicts: has("conflicts"),
+    table: has("review_table"),
+    graph: READY.has("graph") || READY.has("relations"),
+    timeline: has("timeline") || READY.has("timeline"),
+  };
+  const freshSec = new Set();
+  (fresh || []).forEach(k => { const s = KEY2SEC[k]; if (s) freshSec.add(s); });
+  Object.entries(SECTION_FN).forEach(([name, fn]) => {
+    if (avail[name]) {
+      if (!RENDERED.has(name) || freshSec.has(name)) {
+        RENDERED.add(name);
+        try { fn(); } catch (e) { /* 单段渲染失败不阻塞其他段 */ }
+      }
+    } else if (!RENDERED.has(name)) {
+      $("#tab-" + name).innerHTML = pendingTip(SECTION_LABEL[name]);
+    }
+  });
+}
+
 function pwq() { return pw ? "?pw=" + encodeURIComponent(pw) : ""; }
 function metaList() {
   if (CUR.r.meta && CUR.r.meta.length) return CUR.r.meta;
@@ -1429,16 +1512,16 @@ function downloadText(name, text) {
   a.download = name; a.click(); URL.revokeObjectURL(a.href);
 }
 
-async function showResult(id, t) {
+async function showResult(id, t, live = false) {
   $("#placeholder").classList.add("hidden");
-  $("#progress-panel").classList.add("hidden");
+  if (!live) $("#progress-panel").classList.add("hidden");
   $("#bridge-panel").classList.add("hidden");
   const p = $("#result-panel");
   p.classList.remove("hidden");
   $("#btn-back-bridge").classList.toggle("hidden", !BRIDGE);
   $("#res-topic").textContent = t.topic;
-  $("#res-badge").className = "badge " + t.state;
-  $("#res-badge").textContent = stateText(t.state);
+  $("#res-badge").className = "badge " + (live ? "running" : t.state);
+  $("#res-badge").textContent = stateText(t.state) + (live ? " · 分段展示" : "");
   const hb = $("#res-hallu");
   if (t.hallucination_rate != null) {
     hb.classList.remove("hidden");
@@ -1448,7 +1531,7 @@ async function showResult(id, t) {
 
   // 失败/终止诊断：显示原因横幅 + 可展开的运行日志尾部
   const eb = $("#res-err");
-  if (t.state === "error" || t.state === "cancelled") {
+  if (!live && (t.state === "error" || t.state === "cancelled")) {
     eb.classList.remove("hidden");
     eb.querySelector(".err-banner").textContent =
       "失败原因: " + (t.msg || stateText(t.state));
@@ -1467,8 +1550,16 @@ async function showResult(id, t) {
   assistHistory = []; assistInited = false;
   surveyText = ""; searchSort = 0; EVLOOKUP = {};
 
-  renderSearch(); renderCards(); renderReview();
-  renderSurvey(); renderBlind(); renderConflicts(); renderTable(); renderGraph(); renderGuide(); renderTimeline();
+  if (live) {
+    // 分段展示：只渲染已就绪的段，其余放占位提示
+    LIVE = true;
+    RENDERED.clear();
+    renderLiveSections([]);
+  } else {
+    READY.clear(); RENDERED.clear(); LIVE = false;
+    renderSearch(); renderCards(); renderReview();
+    renderSurvey(); renderBlind(); renderConflicts(); renderTable(); renderGraph(); renderGuide(); renderTimeline();
+  }
 
   // 统计条
   const revRows = Array.isArray(r.review) ? r.review : [];
@@ -2384,8 +2475,8 @@ function tlPaint() {
 
   // ---- 可缩放时代段+指针轴 ----
   // 窗口 window._tlView={s,e} 为当前可视年份区间；滚轮缩放（以光标为
-  // 锚点）、按住拖动平移、双击复位。色带按窗口交集裁剪定位，指针只
-  // 渲染窗口内年份——放大后密集期的经典刻度不再挤成一团。
+  // 锚点）、按住拖动平移、双击复位。分段比例尺(各时期宽度可拖分隔符
+  // 调整)与指针/刻度共用同一坐标系，时间与轴严格对齐。
   const FULL_L = yMin, FULL_R = yMax + 1;
   const setView = (s, e) => {
     const maxSpan = FULL_R - FULL_L;
@@ -2465,18 +2556,50 @@ function tlPaint() {
       });
     });
     window._tlPins = pins;
-    const pinHtml = pins.map(({m, left, row}, idx) => {
+    // 标签避让(吸收远端修复): 非外部指针按位置排序后贪心装入最多3行,
+    // 行内标签互不重叠——解决相邻年份/同年多篇标签文字重叠
+    const LABEL_W = 10, MAX_ROWS = 3, rowRight = [];
+    pins.filter(p => !p.m.ext).sort((a, b) => a.left - b.left).forEach(p => {
+      let r = 0;
+      for (; r < MAX_ROWS; r++) {
+        if ((rowRight[r] ?? -1) < p.left - LABEL_W / 2 - 0.4) {
+          rowRight[r] = p.left + LABEL_W / 2;
+          break;
+        }
+      }
+      if (r === MAX_ROWS) {            // 3行都放不下: 兜底放最后一行
+        r = MAX_ROWS - 1;
+        rowRight[r] = p.left + LABEL_W / 2;
+      }
+      p.row = r;
+    });
+    const pinHtml = pins.map(({m, left, row = 0}, idx) => {
       const tip = `${m.cid} ${m.year}年 《${m.title}》 被引${m.cited_by}`;
       const click = `onclick="tlPinClick(${idx})"`;
-      if (m.ext) return `<span title="${esc(tip)}" ${click} style="position:absolute;left:${left}%;top:10px;width:3px;height:13px;background:#c4c9d4;cursor:pointer"></span>`;
-      const labelLeft = Math.min(92, Math.max(8, left));
+      if (m.ext) return `<span title="${esc(tip)}" ${click} onmouseover="this.style.background='#8f6ede'" onmouseout="this.style.background='#c4c9d4'" style="position:absolute;left:${left}%;top:10px;width:3px;height:13px;background:#c4c9d4;cursor:pointer"></span>`;
+      const labelTop = 24 + row * 16;   // 贪心分行后的行位
+      const cLeft = Math.min(94, Math.max(6, left));
       return `<span title="${esc(tip)}" ${click} style="position:absolute;left:${left}%;top:7px;transform:translateX(-50%);width:12px;height:12px;border-radius:50%;background:var(--brand-grad);border:2px solid #fff;box-shadow:0 0 0 2.5px rgba(79,70,229,.30);cursor:pointer"></span>` +
-        `<span title="${esc(tip)}" ${click} style="position:absolute;left:${labelLeft}%;top:${row ? 40 : 24}px;transform:translateX(-50%);display:inline-block;max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.68rem;font-weight:700;color:var(--brand);cursor:pointer">${esc(m.title.slice(0, 16))}</span>`;
+        `<span style="position:absolute;left:${left}%;top:20px;width:1px;height:${Math.max(0, labelTop - 20)}px;background:#c7d2fe"></span>` +
+        `<span title="${esc(tip)}" ${click} style="position:absolute;left:${cLeft}%;top:${labelTop}px;transform:translateX(-50%);display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.66rem;font-weight:700;color:var(--brand);cursor:pointer;background:rgba(255,255,255,.85);border-radius:4px;padding:0 3px">${esc(m.title.slice(0, 12))}</span>`;
     }).join("");
     window._tlZf = zfPaint;   // 分隔符拖动回调重绘
     zb.innerHTML = `${zb2}${handles}
-      <div style="position:absolute;left:0;right:0;top:100%;height:58px;background:linear-gradient(#e2e7f2,#e2e7f2) center/100% 2px no-repeat">${pinHtml}</div>`;
+      <div style="position:absolute;left:0;right:0;top:100%;height:74px;background:linear-gradient(#e2e7f2,#e2e7f2) center/100% 2px no-repeat">${pinHtml}</div>`;
+    // 年份刻度尺: 与色带/指针同一分段比例尺坐标系（吸收远端修复）
+    const tk = box.querySelector("#tl-ticks");
+    if (tk) {
+      const tStep = (v.e - v.s) <= 10 ? 1 : (v.e - v.s) <= 22 ? 2 :
+                    (v.e - v.s) <= 45 ? 5 : 10;
+      const tk2 = [];
+      for (let y = Math.ceil(v.s / tStep) * tStep; y <= v.e; y += tStep) {
+        tk2.push(`<span style="position:absolute;left:${yearPos(y)}%;transform:translateX(-50%);
+          font-size:.68rem;color:var(--muted);white-space:nowrap">${y}</span>`);
+      }
+      tk.innerHTML = tk2.join("");
+    }
   }
+    window._tlZf = zfPaint;   // 分隔符拖动回调重绘
 
   // 里程碑卡片（年份 ≤ 滑块值）
   const ms = TL.milestones.filter(m => m.year <= yCur);
@@ -2517,16 +2640,20 @@ function tlPaint() {
   // 按时间顺序把全部里程碑钉在一条水平轨道上: 外部经典=灰色细刻度，
   // 检索集论文=品牌色圆点+加粗标题标签——一眼看出自己的检索内容
   // 落在领域时间轴的什么位置；点击任意指针弹出论文信息卡（不动滑块）
-  // （指针构建已移入 zfPaint——随缩放窗口重算位置）
+  // 指针构建在 zfPaint 内（随缩放窗口+分段比例尺重算位置），
+  // 并融合远端的标签贪心分行避让+引导线（见 zfPaint pins 段）
+
+  // 年份刻度尺: 空容器由 zfPaint 填充（与色带/指针同一分段比例尺+缩放窗口联动）
 
   box.innerHTML = `
     <div class="graph-head">🕐 研究时间轴 —— 这个领域怎么走到今天</div>
     <div class="graph-cap">里程碑评分 = 被引数 + 检索集内被引×2；<span style="color:#8f6ede">◆=检索集论文引用的外部奠基经典</span>；编年史由AI按材料撰写（引用编号可回溯真实论文）</div>
     <div id="tl-zv" style="position:relative;overflow:hidden;cursor:grab;user-select:none;touch-action:none">
       <div id="tl-zb" style="position:relative;height:44px"></div>
-      <div style="height:58px"></div>
+      <div style="height:74px"></div>
       <div id="tl-pin-card" style="display:none;position:absolute;top:44px;transform:translateX(-50%);z-index:20;background:#fff;border:1px solid var(--brand);border-radius:10px;box-shadow:var(--shadow-lg);padding:9px 12px;max-width:300px;font-size:.76rem;line-height:1.55;text-align:left"></div>
     </div>
+    <div id="tl-ticks" style="position:relative;height:15px;border-top:1px dashed var(--border);margin:0 0 10px"></div>
     <div style="font-size:.72rem;color:var(--slate);margin:0 0 12px 2px">
       <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--brand-grad);vertical-align:-1px"></span>
       <b style="color:var(--brand)">加粗圆点 = 你检索到的论文</b> ·
@@ -3043,7 +3170,7 @@ function renderCmpBody() {
 }
 
 /* tabs 切换（含懒加载标签页） */
-document.querySelectorAll(".tabs button").forEach(b => {
+document.querySelectorAll(".tabs button[data-tab]").forEach(b => {
   b.onclick = () => {
     document.querySelectorAll(".tabs button").forEach(x => x.classList.remove("on"));
     document.querySelectorAll(".tab-body").forEach(x => x.classList.add("hidden"));
@@ -3056,6 +3183,26 @@ document.querySelectorAll(".tabs button").forEach(b => {
     else if (tab === "compare") renderCompare();
     else if (tab === "timeline") renderTimeline();
     else if (tab === "graph") renderGraph();
+  };
+});
+
+/* 其他功能下拉菜单：收纳次要标签页，点选后内容显示在主区 */
+const moreBtn = $("#tab-more-btn"), moreMenu = $("#more-menu");
+moreBtn.onclick = e => { e.stopPropagation(); moreMenu.classList.toggle("open"); };
+document.addEventListener("click", e => {
+  if (!moreMenu.contains(e.target)) moreMenu.classList.remove("open");
+});
+moreMenu.querySelectorAll("button").forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach(x => x.classList.remove("on"));
+    document.querySelectorAll(".tab-body").forEach(x => x.classList.add("hidden"));
+    moreBtn.classList.add("on");
+    $("#tab-" + b.dataset.tab).classList.remove("hidden");
+    const tab = b.dataset.tab;
+    if (tab === "qa") { renderQa(); loadPool(); }
+    else if (tab === "timeline") renderTimeline();
+    else if (tab === "graph") renderGraph();
+    moreMenu.classList.remove("open");
   };
 });
 

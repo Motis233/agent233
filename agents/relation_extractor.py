@@ -149,7 +149,12 @@ def build(topic: str, tl=None, conflicts=None, save_path=None) -> dict:
     # 外部经典不在papers_meta里，这样retrieved→external对也能判定
     info = {n["id"]: n for n in src_nodes}
 
-    edges, failed, judged, pending = [], 0, 0, 0
+    # ---- 第一遍: 组装边骨架 + 收集需要LLM判定的任务 ----
+    # 并行判定(2026-12-13): 引用对各自独立, 串行逐对调LLM在40-80对时
+    # 是流水线尾部最长的纯串行块(~2分钟+); 5线程并行压到~20-30秒,
+    # cache键与判定逻辑不变, 重跑同主题仍零LLM消费
+    edges: list = []
+    judge_tasks = []           # (edges占位下标, src, dst)
     for e in tl["edges"]:
         src, dst = e["src"], e["dst"]
         if src not in node_ids or dst not in node_ids:
@@ -160,31 +165,58 @@ def build(topic: str, tl=None, conflicts=None, save_path=None) -> dict:
                           "relation": "", "confidence": 0,
                           "explanation": "", "pending": False})
             continue
-        key = f"{src}->{dst}"
+        edges.append(None)     # 占位，判定完成后回填
+        judge_tasks.append((len(edges) - 1, src, dst))
+
+    def _judge_one(slot, s, d):
+        key = f"{s}->{d}"
         cached = _cache_get(key)
         j = cached.get("judgment") if cached else None
         if not j:
             try:
-                j = _judge_pair(info[src], info[dst])
+                j = _judge_pair(info[s], info[d])
                 if j:
                     _cache_put(key, j)
             except Exception:
                 j = None
+        return slot, j
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    results: dict = {}
+    if judge_tasks:
+        with ThreadPoolExecutor(
+                max_workers=min(5, len(judge_tasks))) as jx:
+            futs = [jx.submit(_judge_one, slot, s, d)
+                    for slot, s, d in judge_tasks]
+            for fut in as_completed(futs):
+                try:
+                    slot, j = fut.result()
+                except Exception:
+                    continue
+                results[slot] = j
+
+    # ---- 第二遍: 按原顺序回填判定结果 ----
+    slot_info = {slot: (s, d) for slot, s, d in judge_tasks}
+    failed = judged = pending = 0
+    for slot in range(len(edges)):
+        if edges[slot] is not None:
+            continue
+        j = results.get(slot)
+        src, dst = slot_info[slot]
         if not j:
             failed += 1
-            edges.append({"src": src, "dst": dst, "kind": "citation",
-                          "relation": "", "confidence": 0,
-                          "explanation": "", "pending": False})
+            edges[slot] = {"src": src, "dst": dst, "kind": "citation",
+                           "relation": "", "confidence": 0,
+                           "explanation": "", "pending": False}
             continue
         judged += 1
         is_pending = j["confidence"] < PENDING_CONF
-        if is_pending:
-            pending += 1
-        edges.append({"src": src, "dst": dst, "kind": "semantic",
-                      "relation": j["relation"],
-                      "confidence": round(j["confidence"], 2),
-                      "explanation": j["explanation"],
-                      "pending": is_pending})
+        pending += 1 if is_pending else 0
+        edges[slot] = {"src": src, "dst": dst, "kind": "semantic",
+                       "relation": j["relation"],
+                       "confidence": round(j["confidence"], 2),
+                       "explanation": j["explanation"],
+                       "pending": is_pending}
 
     # 矛盾⚡边并入（conflict_detector产物，零新LLM调用）
     if conflicts is None:
@@ -226,6 +258,7 @@ def build(topic: str, tl=None, conflicts=None, save_path=None) -> dict:
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
     os.replace(tmp, path)
+    return data   # 原缺失: worker/rebuild_task依赖返回值, None曾致"语义边生成失败"被静默吞掉
 
 
 def _save(data):
