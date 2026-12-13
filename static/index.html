@@ -2470,13 +2470,32 @@ function tlPaint() {
     });
   });
   window._tlPins = pins;   // tlPinClick(idx) 全局访问
-  const pinHtml = pins.map(({m, left, row}, idx) => {
+  // 标签避让: 按位置排序后贪心装入最多3行, 行内标签互不重叠
+  // (标签宽度按LABEL_W%计), 解决相邻年份/同年多篇标签文字重叠
+  const LABEL_W = 10, MAX_ROWS = 3, rowRight = [];
+  pins.filter(p => !p.m.ext).sort((a, b) => a.left - b.left).forEach(p => {
+    let r = 0;
+    for (; r < MAX_ROWS; r++) {
+      if ((rowRight[r] ?? -1) < p.left - LABEL_W / 2 - 0.4) {
+        rowRight[r] = p.left + LABEL_W / 2;
+        break;
+      }
+    }
+    if (r === MAX_ROWS) {            // 3行都放不下: 兜底放最后一行
+      r = MAX_ROWS - 1;
+      rowRight[r] = p.left + LABEL_W / 2;
+    }
+    p.row = r;
+  });
+  const pinHtml = pins.map(({m, left, row = 0}, idx) => {
     const tip = `${m.cid} ${m.year}年 《${m.title}》 被引${m.cited_by}`;
     const click = `onclick="tlPinClick(${idx})"`;
     if (m.ext) return `<span title="${esc(tip)}" ${click} onmouseover="this.style.background='#8f6ede'" onmouseout="this.style.background='#c4c9d4'" style="position:absolute;left:${left}%;top:10px;width:3px;height:13px;background:#c4c9d4;cursor:pointer"></span>`;
-    const labelLeft = Math.min(92, Math.max(8, left));
+    const labelTop = 24 + row * 16;
+    const cLeft = Math.min(94, Math.max(6, left));
     return `<span title="${esc(tip)}" ${click} style="position:absolute;left:${left}%;top:7px;transform:translateX(-50%);width:12px;height:12px;border-radius:50%;background:var(--brand-grad);border:2px solid #fff;box-shadow:0 0 0 2.5px rgba(79,70,229,.30);cursor:pointer"></span>` +
-      `<span title="${esc(tip)}" ${click} style="position:absolute;left:${labelLeft}%;top:${row ? 40 : 24}px;transform:translateX(-50%);display:inline-block;max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.68rem;font-weight:700;color:var(--brand);cursor:pointer">${esc(m.title.slice(0, 16))}</span>`;
+      `<span style="position:absolute;left:${left}%;top:20px;width:1px;height:${Math.max(0, labelTop - 20)}px;background:#c7d2fe"></span>` +
+      `<span title="${esc(tip)}" ${click} style="position:absolute;left:${cLeft}%;top:${labelTop}px;transform:translateX(-50%);display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.66rem;font-weight:700;color:var(--brand);cursor:pointer;background:rgba(255,255,255,.85);border-radius:4px;padding:0 3px">${esc(m.title.slice(0, 12))}</span>`;
   }).join("");
 
   // 年份刻度尺（与色带/指针同一坐标系，直观校准时间对应）
@@ -2491,7 +2510,7 @@ function tlPaint() {
     <div class="graph-head">🕐 研究时间轴 —— 这个领域怎么走到今天</div>
     <div class="graph-cap">里程碑评分 = 被引数 + 检索集内被引×2；<span style="color:#8f6ede">◆=检索集论文引用的外部奠基经典</span>；编年史由AI按材料撰写（引用编号可回溯真实论文）</div>
     <div style="position:relative;height:46px;margin-bottom:2px">${bands}</div>
-    <div style="position:relative;height:58px;margin:0 0 2px;background:linear-gradient(#e2e7f2,#e2e7f2) center/100% 2px no-repeat">${pinHtml}
+    <div style="position:relative;height:74px;margin:0 0 2px;background:linear-gradient(#e2e7f2,#e2e7f2) center/100% 2px no-repeat">${pinHtml}
       <div id="tl-pin-card" style="display:none;position:absolute;top:0;transform:translateX(-50%);z-index:20;background:#fff;border:1px solid var(--brand);border-radius:10px;box-shadow:var(--shadow-lg);padding:9px 12px;max-width:300px;font-size:.76rem;line-height:1.55;text-align:left"></div>
     </div>
     <div style="position:relative;height:15px;border-top:1px dashed var(--border);margin:0 0 10px">${ticks.join("")}</div>
