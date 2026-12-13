@@ -81,6 +81,133 @@ def save_json(path: str, obj):
         json.dump(obj, f, ensure_ascii=False, indent=2)
 
 
+# ---------------------------------------------------------------
+# 尾部三段（2026-12-13并行化）：互相独立，由 run_pipeline 用线程池
+# 并发执行。每段内部自带兜底 try/except，失败只记日志不阻塞流水线。
+# ---------------------------------------------------------------
+def _tail_survey(topic: str):
+    """综述总结：叙述性综述 + AI观点（1次LLM调用）"""
+    log("综述总结: 自动生成叙述性综述与AI观点...", stage="综述总结")
+    try:
+        import llm_client
+        _sv_path = os.path.join(config.OUTPUT_DIR, "survey_summary.md")
+        try:
+            _papers_raw = json.load(open(
+                os.path.join(config.DATA_DIR, "papers_meta.json"),
+                encoding="utf-8"))
+            _cards_raw = json.load(open(
+                os.path.join(config.DATA_DIR, "paper_cards.json"),
+                encoding="utf-8"))
+            _reviews_raw = json.load(open(
+                os.path.join(config.DATA_DIR, "review_results.json"),
+                encoding="utf-8"))
+        except Exception:
+            _papers_raw, _cards_raw, _reviews_raw = [], [], []
+        # 只采用通过两级核验的声明（verdict=supported），保持不编造基调
+        _ok = set()
+        for _r in (_reviews_raw or []):
+            try:
+                if _r.get("verdict", {}).get("verdict") == "supported":
+                    _ok.add(f"{_r['arxiv_id']}#{_r['claim_index']}")
+            except Exception:
+                pass
+        _cards_by_id = {c.get("arxiv_id"): c for c in (_cards_raw or [])}
+        _blocks = []
+        for _i, _p in enumerate(_papers_raw or [], 1):
+            _card = _cards_by_id.get(_p.get("arxiv_id"))
+            _ls = [f"[{_i}] 标题: {_p.get('title', '')}",
+                   f"    年份: {_p.get('year', '')}  "
+                   f"被引次数: {_p.get('cited_by', 0)}"]
+            _ab = (_p.get("abstract") or "").strip()
+            if _ab:
+                _ls.append(f"    摘要: {_ab[:500]}")
+            if _card:
+                _kept = []
+                for _ci, _cl in enumerate(_card.get("claims") or []):
+                    if not _ok or f"{_p.get('arxiv_id')}#{_ci}" in _ok:
+                        _kept.append(_cl.get("content", ""))
+                for _c in _kept[:4]:
+                    _ls.append(f"    · 关键信息: {_c[:220]}")
+            _blocks.append("\n".join(_ls))
+        if _blocks:
+            _src = "\n\n".join(_blocks)
+            _sv_prompt = (
+                "你是资深学术综述撰稿人兼领域分析师。"
+                f"研究主题: {topic}\n"
+                "基于给定的论文清单（[编号]为引用标识），输出两部分内容。\n\n"
+                "【第一部分: 叙述性综述】\n"
+                "- 用连贯的叙述性文字（禁止表格、禁止罗列式堆砌）梳理研究图景\n"
+                "- 按脉络组织: 研究背景与动机 → 现有工作按思路分派 → "
+                "各派代表工作与核心思想 → 发展趋势\n"
+                "- 只能使用给定论文的信息，不得编造未提供的文献、数据或结论；"
+                "提及具体工作时标注[编号]（600-900字）\n\n"
+                "【第二部分: AI观点（仅供参考）】\n"
+                "- 对检索出的论文做跨文献归纳偏置分析，输出3-5条观点\n"
+                "- 每条观点必须遵循如下句式骨架（用实际归纳内容填充XX）:\n"
+                "  现有 XX 方法在 XX 场景下具备 XX 优势，但普遍存在 XX 局限，"
+                "在 XX 条件下效果不足，目前针对该问题的相关研究较少，"
+                "有待进一步探索\n"
+                "- 每条观点后标注依据: (支撑: [编号])；无直接支撑的推断标 (推断)\n"
+                "- 观点之间不重复，各自覆盖不同的方法路线或维度\n\n"
+                "输出为markdown，结构如下:\n"
+                "# 📖 叙述性综述\n（正文）\n"
+                "# 💡 AI观点（仅供参考）\n1. ...\n2. ...\n"
+                "（结尾附一行提示: 以上观点为AI归纳推断，仅供参考）\n\n"
+                "论文清单如下:\n" + _src)
+            _out_sv = llm_client.chat(
+                [{"role": "system",
+                  "content": "你是严谨的学术综述撰稿人，忠于给定材料。"},
+                 {"role": "user", "content": _sv_prompt}],
+                temperature=0.3)
+            if _out_sv:
+                with open(_sv_path, "w", encoding="utf-8") as _f:
+                    _f.write(_out_sv)
+                log("综述总结完成: 已保存 output/survey_summary.md",
+                    stage="综述总结")
+            else:
+                log("综述总结生成返回为空，跳过", stage="综述总结")
+        else:
+            log("无可用论文数据，跳过综述总结生成", stage="综述总结")
+    except Exception as _sv_err:
+        log(f"综述总结自动生成失败(不影响流水线): {_sv_err}",
+            stage="综述总结")
+
+
+def _tail_blind(topic: str):
+    """K4全覆盖反向校验 + P0-1盲区报告（纯本地统计 + 1次LLM解读）"""
+    try:
+        from agents import coverage, blindspot
+        log("覆盖分析: K4反向校验+盲区聚合（纯本地统计）...",
+            stage="盲区分析")
+        cov = coverage.run(topic)
+        _k4 = cov.get("k4") or {}
+        log(f"K4全覆盖反向校验: 报告覆盖率 "
+            f"{_k4.get('coverage_rate', 0):.0%}"
+            f"（覆盖{len(_k4.get('covered') or [])}篇 / "
+            f"未覆盖{len(_k4.get('uncovered') or [])}篇）",
+            stage="盲区分析")
+        log("P0-1: 生成审稿人视角盲区报告...", stage="盲区分析")
+        blindspot.generate(topic, cov)
+        log("盲区报告完成: 已保存 output/blindspots.md "
+            "+ output/coverage_check.json", stage="盲区分析")
+    except Exception as _bs_err:
+        log(f"盲区分析失败(不影响流水线): {_bs_err}", stage="盲区分析")
+
+
+def _tail_timeline(topic: str):
+    """P1-1阶段1时间轴（复用引用cache零新检索 + LLM自适应分段）"""
+    try:
+        from agents import timeline as _tl
+        log("时间轴: 构建里程碑与编年史（LLM自适应分段）...",
+            stage="时间轴")
+        _tld = _tl.run(topic)
+        log(f"时间轴完成: {len(_tld['milestones'])}个里程碑 / "
+            f"{len(_tld['edges'])}条内部引用边 / "
+            f"{len(_tld['eras'])}个时代段", stage="时间轴")
+    except Exception as _tl_err:
+        log(f"时间轴生成失败(不影响流水线): {_tl_err}", stage="时间轴")
+
+
 def run_pipeline(topic: str, top_k: int, mode: str, years: int,
                  fast: bool = False):
     """完整流水线（与原app.py内联版逻辑一致, UI替换为文件进度）"""
@@ -259,130 +386,22 @@ def run_pipeline(topic: str, top_k: int, mode: str, years: int,
         located_n = sum(1 for v in ev_index.values() if v.get("located"))
         log(f"证据定位完成: {located_n}条声明可穿透到PDF原文", stage="证据定位")
 
-        # ---- 8. 综述总结自动生成（2026-11-09: 不再由UI按钮触发）----
+        # ---- 8/9/10. 尾部三段并行（2026-12-13加速）----
+        # 综述总结/盲区分析/时间轴互相独立，原先串行合计约3-5分钟，
+        # 并行后尾部耗时=最慢一段（LLM并发≈4次，安全）。
+        # 语义边依赖时间轴产物，仍在三段收敛后单独执行。
         check_cancel()
-        log("综述总结: 自动生成叙述性综述与AI观点...", stage="综述总结")
-        try:
-            import llm_client
-            _sv_path = os.path.join(config.OUTPUT_DIR, "survey_summary.md")
-            try:
-                _papers_raw = json.load(open(
-                    os.path.join(config.DATA_DIR, "papers_meta.json"),
-                    encoding="utf-8"))
-                _cards_raw = json.load(open(
-                    os.path.join(config.DATA_DIR, "paper_cards.json"),
-                    encoding="utf-8"))
-                _reviews_raw = json.load(open(
-                    os.path.join(config.DATA_DIR, "review_results.json"),
-                    encoding="utf-8"))
-            except Exception:
-                _papers_raw, _cards_raw, _reviews_raw = [], [], []
-            # 只采用通过两级核验的声明（verdict=supported），保持不编造基调
-            _ok = set()
-            for _r in (_reviews_raw or []):
-                try:
-                    if _r.get("verdict", {}).get("verdict") == "supported":
-                        _ok.add(f"{_r['arxiv_id']}#{_r['claim_index']}")
-                except Exception:
-                    pass
-            _cards_by_id = {c.get("arxiv_id"): c for c in (_cards_raw or [])}
-            _blocks = []
-            for _i, _p in enumerate(_papers_raw or [], 1):
-                _card = _cards_by_id.get(_p.get("arxiv_id"))
-                _ls = [f"[{_i}] 标题: {_p.get('title', '')}",
-                       f"    年份: {_p.get('year', '')}  "
-                       f"被引次数: {_p.get('cited_by', 0)}"]
-                _ab = (_p.get("abstract") or "").strip()
-                if _ab:
-                    _ls.append(f"    摘要: {_ab[:500]}")
-                if _card:
-                    _kept = []
-                    for _ci, _cl in enumerate(_card.get("claims") or []):
-                        if not _ok or f"{_p.get('arxiv_id')}#{_ci}" in _ok:
-                            _kept.append(_cl.get("content", ""))
-                    for _c in _kept[:4]:
-                        _ls.append(f"    · 关键信息: {_c[:220]}")
-                _blocks.append("\n".join(_ls))
-            if _blocks:
-                _src = "\n\n".join(_blocks)
-                _sv_prompt = (
-                    "你是资深学术综述撰稿人兼领域分析师。"
-                    f"研究主题: {topic}\n"
-                    "基于给定的论文清单（[编号]为引用标识），输出两部分内容。\n\n"
-                    "【第一部分: 叙述性综述】\n"
-                    "- 用连贯的叙述性文字（禁止表格、禁止罗列式堆砌）梳理研究图景\n"
-                    "- 按脉络组织: 研究背景与动机 → 现有工作按思路分派 → "
-                    "各派代表工作与核心思想 → 发展趋势\n"
-                    "- 只能使用给定论文的信息，不得编造未提供的文献、数据或结论；"
-                    "提及具体工作时标注[编号]（600-900字）\n\n"
-                    "【第二部分: AI观点（仅供参考）】\n"
-                    "- 对检索出的论文做跨文献归纳偏置分析，输出3-5条观点\n"
-                    "- 每条观点必须遵循如下句式骨架（用实际归纳内容填充XX）:\n"
-                    "  现有 XX 方法在 XX 场景下具备 XX 优势，但普遍存在 XX 局限，"
-                    "在 XX 条件下效果不足，目前针对该问题的相关研究较少，"
-                    "有待进一步探索\n"
-                    "- 每条观点后标注依据: (支撑: [编号])；无直接支撑的推断标 (推断)\n"
-                    "- 观点之间不重复，各自覆盖不同的方法路线或维度\n\n"
-                    "输出为markdown，结构如下:\n"
-                    "# 📖 叙述性综述\n（正文）\n"
-                    "# 💡 AI观点（仅供参考）\n1. ...\n2. ...\n"
-                    "（结尾附一行提示: 以上观点为AI归纳推断，仅供参考）\n\n"
-                    "论文清单如下:\n" + _src)
-                _out_sv = llm_client.chat(
-                    [{"role": "system",
-                      "content": "你是严谨的学术综述撰稿人，忠于给定材料。"},
-                     {"role": "user", "content": _sv_prompt}],
-                    temperature=0.3)
-                if _out_sv:
-                    with open(_sv_path, "w", encoding="utf-8") as _f:
-                        _f.write(_out_sv)
-                    log("综述总结完成: 已保存 output/survey_summary.md",
-                        stage="综述总结")
-                else:
-                    log("综述总结生成返回为空，跳过", stage="综述总结")
-            else:
-                log("无可用论文数据，跳过综述总结生成", stage="综述总结")
-        except Exception as _sv_err:
-            log(f"综述总结自动生成失败(不影响流水线): {_sv_err}",
-                stage="综述总结")
-
-        # ---- 9. K4 全覆盖反向校验 + P0-1 盲区报告（2026-11-25）----
-        # 纯本地统计聚合(零检索调用) + 1次LLM解读; 失败不影响流水线
-        check_cancel()
-        try:
-            from agents import coverage, blindspot
-            log("覆盖分析: K4反向校验+盲区聚合（纯本地统计）...",
-                stage="盲区分析")
-            cov = coverage.run(topic)
-            _k4 = cov.get("k4") or {}
-            log(f"K4全覆盖反向校验: 报告覆盖率 "
-                f"{_k4.get('coverage_rate', 0):.0%}"
-                f"（覆盖{len(_k4.get('covered') or [])}篇 / "
-                f"未覆盖{len(_k4.get('uncovered') or [])}篇）",
-                stage="盲区分析")
-            log("P0-1: 生成审稿人视角盲区报告...", stage="盲区分析")
-            blindspot.generate(topic, cov)
-            log("盲区报告完成: 已保存 output/blindspots.md "
-                "+ output/coverage_check.json", stage="盲区分析")
-        except Exception as _bs_err:
-            log(f"盲区分析失败(不影响流水线): {_bs_err}", stage="盲区分析")
-
-        # ---- 10. P1-1阶段1: 研究时间轴（2026-11-29）----
-        # 里程碑+LLM自适应分段编年史; 复用引用cache零新检索; 失败不阻塞
-        check_cancel()
-        try:
-            from agents import timeline as _tl
-            log("时间轴: 构建里程碑与编年史（LLM自适应分段）...",
-                stage="时间轴")
-            _tld = _tl.run(topic)
-            log(f"时间轴完成: {len(_tld['milestones'])}个里程碑 / "
-                f"{len(_tld['edges'])}条内部引用边 / "
-                f"{len(_tld['eras'])}个时代段", stage="时间轴")
-        except Exception as _tl_err:
-            log(f"时间轴生成失败(不影响流水线): {_tl_err}", stage="时间轴")
+        from concurrent.futures import ThreadPoolExecutor as _TailEx
+        with _TailEx(max_workers=3, thread_name_prefix="tail") as tail_ex:
+            _fts = [tail_ex.submit(_tail_survey, topic),
+                    tail_ex.submit(_tail_blind, topic),
+                    tail_ex.submit(_tail_timeline, topic)]
+            for _f in _fts:
+                _f.result()   # 各段内部已兜底，不会上抛异常
 
         # ---- 11. P1-1阶段2: 语义关系边（2026-11-29）----
         # 引用对LLM判定(继承/改进/对比/互补)+矛盾并入; 失败降级仅引用骨架
+        # 判定本身已在relation_extractor内并行化(5线程)
         check_cancel()
         try:
             from agents import relation_extractor as _rx
