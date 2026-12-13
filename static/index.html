@@ -2213,7 +2213,7 @@ function renderSemanticGraph() {
       return;
     }
     box.innerHTML = `
-      <div class="graph-head">论文关系图谱 —— 谁站在谁肩膀上，谁在推翻谁<span style="font-size:.75rem;color:var(--slate);font-weight:400;margin-left:8px">横轴=时间（左老右新），纵轴=被引数（对数，越上越高被引）；节点不可拖动，点击查看前因后果</span></div>
+      <div class="graph-head">论文关系图谱 —— 谁站在谁肩膀上，谁在推翻谁<span style="font-size:.75rem;color:var(--slate);font-weight:400;margin-left:8px">按时间排成矩形（左上最老→右下最新，可拖动）；点击任意论文——与它有前因后果的论文会被拉过来聚成星座并居中，其余虚化远去；点击空白处回到矩形排列</span></div>
       <div class="graph-cap" id="rel-cap"></div>
       <div style="display:flex;align-items:center;gap:12px;margin:8px 0">
         <span style="font-size:.82rem;color:var(--slate);white-space:nowrap">显示至</span>
@@ -2230,7 +2230,7 @@ function renderSemanticGraph() {
       </div>`;
     relPaint(true);
     box.querySelector("#rel-slider").oninput = () => relPaint(false);
-    box.querySelector("#rel-back").onclick = () => { relFocus(null); };
+    box.querySelector("#rel-back").onclick = () => { relConstellation(null); };
   }).catch(e => {
     box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   });
@@ -2242,58 +2242,44 @@ function relPaint(rebuild) {
   const shownNodes = REL.nodes.filter(n => n.year <= Y);
   const shownIds = new Set(shownNodes.map(n => n.id));
   const shownEdges = REL.edges.filter(e => shownIds.has(e.src) && shownIds.has(e.dst));
-  // ---- 时间分层布局 ----
-  // 年份→level（老论文在上、新论文在下）：引用边 src(晚)→dst(早) 天然
-  // 自上而下，与时间轴视图方向一致。跨度大时相邻年份合并成一档，
-  // 防止层距小于节点高度导致重叠。
-  const yMinG = REL.nodes.reduce((a, n) => Math.min(a, n.year == null ? 9999 : n.year), 9999);
-  const yMaxG = REL.nodes.reduce((a, n) => Math.max(a, n.year == null ? 0 : n.year), 0);
-  const spanG = Math.max(1, yMaxG - yMinG);
-  // ---- 坐标系散点布局 ----
-  // x = 时间（老左新右），y = 被引数（对数刻度，越上越高被引）。
-  // 节点固定坐标、不可拖动；坐标轴在 afterDrawing 里随视图缩放绘制。
-  // 被引跨度巨大（几十→十几万），线性映射会挤成一团，故用 log10。
-  // 世界尺度1500×780+小节点：相邻年份横向间距≈23.8单位，节点互不重叠。
-  const xOf = yr => -750 + (((yr == null ? yMinG : yr) - yMinG) / spanG) * 1500;
-  const yOf = c => 380 - (Math.log10((c || 0) + 1) / 5.5) * 760;
-  // 同年且被引相近的节点纵向错开，防止坐标完全重叠点不到
-  const yrTot = {}, yrSeq = {};
-  REL.nodes.forEach(n => {
-    const k = n.year == null ? "?" : n.year;
-    yrTot[k] = (yrTot[k] || 0) + 1;
-  });
-  const dupOff = n => {
-    const k = n.year == null ? "?" : n.year;
-    const i = yrSeq[k] || 0;
-    yrSeq[k] = i + 1;
-    return yrTot[k] > 1 ? (i - (yrTot[k] - 1) / 2) * 34 : 0;
-  };
+  // ---- 物理布局 ----
+  // 力导向自由布局（可拖动），无固定坐标；初始无边孤立散布，
+  // 点击节点后相关边显形、邻居被弹簧"拉过来"聚成星座（relConstellation）
   // 图例/统计
   const s = REL.stats || {};
   box.querySelector("#rel-cap").innerHTML =
     (REL.degraded ? '⚠️ <b>降级模式：仅引用骨架</b>（语义判定失败率过高） | ' : '') +
-    (REL.nodes.some(n => n.ext) ? '<span style="color:#8f6ede;font-weight:700">◆=外部经典（节点标签为C编号，同时间轴里程碑；悬停看全名）</span> | ' : '') +
+    (REL.nodes.some(n => n.ext) ? '<span style="color:#8f6ede;font-weight:700">●小紫点=外部经典 · 大蓝点=检索集论文（悬停看年份/被引）</span> | ' : '') +
     `边配色: ` + Object.entries(REL_COLORS).map(([k, c]) =>
       `<span style="color:${c};font-weight:700">${k==="矛盾"?"⚡矛盾":k}</span>`).join(" ") +
     ` | <span style="color:#9ca3af">灰=纯引用</span> | 虚线=待核验` +
-    ` | 判定 ${s.judged||0}/${s.pairs||0} · 待核验 ${s.pending||0} · ⚡并入 ${s.conflict_merged||0}`;
+    ` | 判定 ${s.judged||0}/${s.pairs||0} · 待核验 ${s.pending||0} · ⚡并入 ${s.conflict_merged||0}` +
+    ` | <span style="color:var(--brand);font-weight:700">👆 点击节点召唤它的引用星座</span>`;
+  // ---- 矩形网格布局 ----
+  // 初始: physics关闭，节点按时间序排成矩形网格（relGridLayout，
+  // 从左到右、从上到下，老的在左上新的在右下，位置带抖动），
+  // 可拖动；点击节点后开启physics弹簧聚拢（见relConstellation）
+  relGridLayout(shownNodes);
   const nodes = new vis.DataSet(shownNodes.map(n => {
+    const [gx, gy] = relGridMap[n.id] || [0, 0];
     const o = {
       id: n.id,
-      // 坐标系散点：x=时间、y=被引(对数)，固定坐标不可拖
-      x: xOf(n.year),
-      y: yOf(n.cited_by) + dupOff(n),
-      // 外部经典只显示C编号（对应时间轴里程碑，悬停看全名）；
-      // 检索集论文保留标题——节点小而清晰、编号可点
-      label: n.ext ? (n.cid || "◆") :
-        (n.cid ? n.cid + " " : "") + n.title.slice(0, 18) +
-        (n.title.length > 18 ? "…" : ""),
-      title: `《${n.title}》 (${n.year}年, 被引${n.cited_by}${n.ext ? ", 外部经典" : ""})\n点击节点查看前因/后果`,
-      shape: n.ext ? "diamond" : "dot",
-      size: n.ext ? 9 : 7,
-      color: n.ext ? {background: "#f3e8ff", border: "#8f6ede"}
-                   : {background: "#e8f0fe", border: "var(--brand,#5b4fc4)"},
-      font: {size: 11},
+      x: gx, y: gy,
+      // 节点样式仿引用图谱经典样式: 检索集论文=大实心圆点带光晕，
+      // 外部经典=小圆点（浅紫）；标签统一显示论文标题（长标题截断）
+      label: n.title.slice(0, 18) + (n.title.length > 18 ? "…" : ""),
+      title: `《${n.title}》 (${n.year}年, 被引${n.cited_by}${n.ext ? ", 外部经典" : ""})\n点击节点召唤它的引用星座`,
+      shape: "dot",
+      size: n.ext ? 5 : 13,
+      color: n.ext ? {background: "#c4b5fd", border: "#8f6ede"}
+                   : {background: "#6366f1", border: "#ffffff"},
+      borderWidth: n.ext ? 1.5 : 2.5,
+      shadow: n.ext ? {enabled: true, size: 6, x: 0, y: 0,
+                        color: "rgba(143,110,222,.30)"}
+                    : {enabled: true, size: 14, x: 0, y: 0,
+                       color: "rgba(99,102,241,.45)"},
+      font: n.ext ? {size: 10, color: "#8f6ede"}
+                  : {size: 12, color: "#343434"},
     };
     return o;
   }));
@@ -2303,6 +2289,8 @@ function relPaint(rebuild) {
             : e.relation ? (REL_COLORS[e.relation] || "#9ca3af") : "#c4c9d4";
     return {
       id: "e" + i, from: e.src, to: e.dst,
+      // 星座模式：初始全部隐藏（节点孤立散布），点击节点后相关边显形
+      hidden: true,
       arrows: {to: {enabled: true, scaleFactor: .6}},
       color: {color: c, highlight: c, hover: c, opacity: sem ? .9 : .5},
       width: sem ? 2.4 : 1,
@@ -2316,13 +2304,21 @@ function relPaint(rebuild) {
     if (relNetwork) relNetwork.destroy();
     relNetwork = new vis.Network(box.querySelector("#rel-net"),
       {nodes, edges},
-      {interaction: {hoverEdges: true, tooltipDelay: 120, dragNodes: false},
-       physics: {enabled: false},
+      {interaction: {hover: true, tooltipDelay: 120, dragNodes: true},
+       // 初始静态星图: physics关闭，节点停在随机散布位置；
+       // relConstellation点击节点时才开启physics聚拢
+       physics: {enabled: false, solver: "barnesHut",
+                 barnesHut: {gravitationalConstant: -2600, centralGravity: .15,
+                             springLength: 110, springConstant: .07,
+                             damping: .4, avoidOverlap: .3}},
        edges: {smooth: false}});
-    // 坐标轴（世界坐标绘制，随视图缩放平移）
-    relNetwork.on("afterDrawing", ctx =>
-      drawRelAxes(ctx, xOf, yOf, yMinG, yMaxG));
-    relNetwork.on("click", p => { if (p.nodes.length) relFocus(p.nodes[0]); });
+    relNetwork.on("click", p => {
+      // 点节点=星座聚拢+前因后果面板；点空白=恢复孤立态
+      relConstellation(p.nodes.length ? p.nodes[0] : null);
+    });
+    // 容器刚从display:none切显示时布局可能未稳定，延迟再fit一次双保险
+    relNetwork.fit();
+    setTimeout(() => { relNetwork.fit(); relNetwork.redraw(); }, 250);
   } else {
     relNetwork.setData({nodes, edges});
     relNetwork.fit();   // 过滤后重新适配视图
@@ -2367,6 +2363,7 @@ function renderTimeline() {
   box.innerHTML = '<div class="empty">时间轴加载中…</div>';
   api(`/api/tasks/${CUR.tid}/timeline`).then(d => {
     TL = d;
+    window._tlView = null;   // 新任务重置缩放窗口
     tlPaint();
   }).catch(e => {
     box.innerHTML = `<div class="empty">时间轴未生成（运行一次流水线后自动产出）<br><span style="font-size:.8rem;color:var(--slate)">${esc(e.message)}</span></div>`;
@@ -2385,16 +2382,101 @@ function tlPaint() {
   const eraColor = i => ERA_COLORS[i % ERA_COLORS.length];
   const span = Math.max(1, yMax - yMin + 1);
 
-  // 时代段色带（宽度按年份跨度比例）
-  const bands = TL.eras.map((e, i) => {
-    const w = Math.max(6, ((e.end - e.start + 1) / span) * 100);
-    const reached = e.end <= yCur;
-    const partial = e.start <= yCur && e.end > yCur;
-    return `<div style="flex:0 0 ${w}%;background:${eraColor(i)};opacity:${reached ? .92 : partial ? .5 : .18};
-      color:#fff;padding:6px 8px;border-radius:6px 6px 0 0;font-size:.78rem;text-align:center;overflow:hidden">
-      <div style="font-weight:700;white-space:nowrap">${esc(e.label || "时段")}</div>
-      <div style="opacity:.85">${e.start}–${e.end}</div></div>`;
-  }).join("");
+  // ---- 可缩放时代段+指针轴 ----
+  // 窗口 window._tlView={s,e} 为当前可视年份区间；滚轮缩放（以光标为
+  // 锚点）、按住拖动平移、双击复位。色带按窗口交集裁剪定位，指针只
+  // 渲染窗口内年份——放大后密集期的经典刻度不再挤成一团。
+  const FULL_L = yMin, FULL_R = yMax + 1;
+  const setView = (s, e) => {
+    const maxSpan = FULL_R - FULL_L;
+    let span2 = Math.min(maxSpan, Math.max(3, e - s));
+    s = Math.max(FULL_L, Math.min(s, FULL_R - span2));
+    window._tlView = {s, e: s + span2};
+    zfPaint();
+  };
+  function zfPaint() {
+    const zv = box.querySelector("#tl-zv");
+    const zb = box.querySelector("#tl-zb");
+    if (!zv || !zb) return;
+    const v = window._tlView || {s: FULL_L, e: FULL_R};
+    const {D, W} = tlEraDims(v);
+    // 分段线性比例尺: 指针年份映射到所属时期的视觉区间内
+    // （时期宽度可被分隔符拖动调整，年内相对位置不变）
+    const yearPos = y => {
+      let acc = 0;
+      for (let i = 0; i < TL.eras.length; i++) {
+        if (W[i] <= 0) continue;
+        const a = Math.max(TL.eras[i].start, v.s),
+              b = Math.min(TL.eras[i].end + 1, v.e);
+        if (b <= a) continue;
+        const frac = Math.max(0, Math.min(1, b > a ? (y - a) / (b - a) : 0));
+        if (y <= b || i === TL.eras.length - 1) return acc + frac * W[i];
+        acc += W[i];
+      }
+      return 100;
+    };
+    // 色带: 宽度=时期视觉占比（累计定位）；点击色带=放大到该时期
+    let acc = 0;
+    const zb2 = TL.eras.map((e, i) => {
+      const w = W[i];
+      if (w <= 0) return "";
+      const left = acc; acc += w;
+      const txt = w < 4 ? "" :
+        `<div style="font-weight:700;white-space:nowrap;font-size:${w < 10 ? ".7rem" : ".82rem"}">${esc(e.label || "时段")}</div>
+         <div style="opacity:.85;font-size:${w < 10 ? ".62rem" : ".74rem"}">${e.start}–${e.end}</div>`;
+      // 当前窗口恰为该时段（含±边距）时描边高亮
+      const tgtS0 = Math.max(FULL_L, e.start - 1),
+            tgtE0 = Math.min(FULL_R, e.end + 2);
+      const active = Math.abs(v.s - tgtS0) < .5 && Math.abs(v.e - tgtE0) < .5;
+      return `<div title="点击放大到此时段（再点一次复位全览）" onclick="tlEraClick(${i})"
+        onmouseenter="this.style.filter='brightness(1.12)'"
+        onmouseleave="this.style.filter=''"
+        style="position:absolute;left:${left}%;width:${w}%;top:0;bottom:0;
+        background:${eraColor(i)};opacity:${e.end <= yCur ? .92 : e.start <= yCur && e.end > yCur ? .5 : .18};
+        color:#fff;overflow:hidden;text-align:center;cursor:pointer;
+        ${active ? "box-shadow:inset 0 0 0 2.5px #fff;" : ""}
+        border-radius:6px 6px 0 0;display:flex;flex-direction:column;justify-content:center">${txt}</div>`;
+    }).join("");
+    // 分隔符: 相邻时期交界，拖动转移视觉宽度（只影响这两时期）
+    let acc2 = 0;
+    const handles = TL.eras.slice(0, -1).map((e, i) => {
+      acc2 += W[i];
+      if (W[i] <= 0 || W[i + 1] <= 0) return "";
+      return `<span onpointerdown="tlDivDown(event,${i})" ondblclick="tlDivReset()"
+        title="拖动调整两侧时期的显示宽度比例（双击恢复默认）"
+        style="position:absolute;left:${acc2}%;top:-6px;bottom:-6px;width:12px;
+          transform:translateX(-50%);cursor:col-resize;z-index:15">
+        <span style="position:absolute;left:50%;top:0;bottom:0;width:3.5px;
+          transform:translateX(-50%);background:#fff;border:1px solid var(--brand);
+          border-radius:2px;opacity:.85"></span></span>`;
+    }).join("");
+    // 指针: 只渲染窗口内年份，位置=yearPos分段线性映射（同年错开+标签交错）
+    const byYr = {};
+    TL.milestones.forEach(m => {
+      if (m.year == null || m.year < v.s || m.year > v.e) return;
+      (byYr[m.year] = byYr[m.year] || []).push(m);
+    });
+    const pins = [];
+    Object.keys(byYr).map(Number).sort((a, b) => a - b).forEach(y => {
+      byYr[y].forEach((m, i) => {
+        const off = byYr[y].length > 1 ? (i - (byYr[y].length - 1) / 2) * 2.2 : 0;
+        pins.push({m, left: Math.min(99.2, Math.max(0.8, yearPos(y) + off)),
+                   row: i % 2});
+      });
+    });
+    window._tlPins = pins;
+    const pinHtml = pins.map(({m, left, row}, idx) => {
+      const tip = `${m.cid} ${m.year}年 《${m.title}》 被引${m.cited_by}`;
+      const click = `onclick="tlPinClick(${idx})"`;
+      if (m.ext) return `<span title="${esc(tip)}" ${click} style="position:absolute;left:${left}%;top:10px;width:3px;height:13px;background:#c4c9d4;cursor:pointer"></span>`;
+      const labelLeft = Math.min(92, Math.max(8, left));
+      return `<span title="${esc(tip)}" ${click} style="position:absolute;left:${left}%;top:7px;transform:translateX(-50%);width:12px;height:12px;border-radius:50%;background:var(--brand-grad);border:2px solid #fff;box-shadow:0 0 0 2.5px rgba(79,70,229,.30);cursor:pointer"></span>` +
+        `<span title="${esc(tip)}" ${click} style="position:absolute;left:${labelLeft}%;top:${row ? 40 : 24}px;transform:translateX(-50%);display:inline-block;max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.68rem;font-weight:700;color:var(--brand);cursor:pointer">${esc(m.title.slice(0, 16))}</span>`;
+    }).join("");
+    window._tlZf = zfPaint;   // 分隔符拖动回调重绘
+    zb.innerHTML = `${zb2}${handles}
+      <div style="position:absolute;left:0;right:0;top:100%;height:58px;background:linear-gradient(#e2e7f2,#e2e7f2) center/100% 2px no-repeat">${pinHtml}</div>`;
+  }
 
   // 里程碑卡片（年份 ≤ 滑块值）
   const ms = TL.milestones.filter(m => m.year <= yCur);
@@ -2435,40 +2517,21 @@ function tlPaint() {
   // 按时间顺序把全部里程碑钉在一条水平轨道上: 外部经典=灰色细刻度，
   // 检索集论文=品牌色圆点+加粗标题标签——一眼看出自己的检索内容
   // 落在领域时间轴的什么位置；点击任意指针弹出论文信息卡（不动滑块）
-  const posOf = y => ((y - yMin) / span) * 100;
-  const byYr = {};
-  TL.milestones.forEach(m => { (byYr[m.year] = byYr[m.year] || []).push(m); });
-  const pins = [];
-  Object.keys(byYr).map(Number).sort((a, b) => a - b).forEach(y => {
-    const arr = byYr[y];
-    arr.forEach((m, i) => {
-      // 同年多篇左右错开（±1.1%/篇），标签上下交错防重叠
-      const off = arr.length > 1 ? (i - (arr.length - 1) / 2) * 2.2 : 0;
-      pins.push({m, left: Math.min(99.2, Math.max(0.8, posOf(y) + off)),
-                 row: i % 2});
-    });
-  });
-  window._tlPins = pins;   // tlPinClick(idx) 全局访问
-  const pinHtml = pins.map(({m, left, row}, idx) => {
-    const tip = `${m.cid} ${m.year}年 《${m.title}》 被引${m.cited_by}`;
-    const click = `onclick="tlPinClick(${idx})"`;
-    if (m.ext) return `<span title="${esc(tip)}" ${click} onmouseover="this.style.background='#8f6ede'" onmouseout="this.style.background='#c4c9d4'" style="position:absolute;left:${left}%;top:10px;width:3px;height:13px;background:#c4c9d4;cursor:pointer"></span>`;
-    const labelLeft = Math.min(92, Math.max(8, left));
-    return `<span title="${esc(tip)}" ${click} style="position:absolute;left:${left}%;top:7px;transform:translateX(-50%);width:12px;height:12px;border-radius:50%;background:var(--brand-grad);border:2px solid #fff;box-shadow:0 0 0 2.5px rgba(79,70,229,.30);cursor:pointer"></span>` +
-      `<span title="${esc(tip)}" ${click} style="position:absolute;left:${labelLeft}%;top:${row ? 40 : 24}px;transform:translateX(-50%);display:inline-block;max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.68rem;font-weight:700;color:var(--brand);cursor:pointer">${esc(m.title.slice(0, 16))}</span>`;
-  }).join("");
+  // （指针构建已移入 zfPaint——随缩放窗口重算位置）
 
   box.innerHTML = `
     <div class="graph-head">🕐 研究时间轴 —— 这个领域怎么走到今天</div>
     <div class="graph-cap">里程碑评分 = 被引数 + 检索集内被引×2；<span style="color:#8f6ede">◆=检索集论文引用的外部奠基经典</span>；编年史由AI按材料撰写（引用编号可回溯真实论文）</div>
-    <div style="display:flex;margin-bottom:4px">${bands}<div style="flex:1"></div></div>
-    <div style="position:relative;height:58px;margin:0 0 2px;background:linear-gradient(#e2e7f2,#e2e7f2) center/100% 2px no-repeat">${pinHtml}
-      <div id="tl-pin-card" style="display:none;position:absolute;top:0;transform:translateX(-50%);z-index:20;background:#fff;border:1px solid var(--brand);border-radius:10px;box-shadow:var(--shadow-lg);padding:9px 12px;max-width:300px;font-size:.76rem;line-height:1.55;text-align:left"></div>
+    <div id="tl-zv" style="position:relative;overflow:hidden;cursor:grab;user-select:none;touch-action:none">
+      <div id="tl-zb" style="position:relative;height:44px"></div>
+      <div style="height:58px"></div>
+      <div id="tl-pin-card" style="display:none;position:absolute;top:44px;transform:translateX(-50%);z-index:20;background:#fff;border:1px solid var(--brand);border-radius:10px;box-shadow:var(--shadow-lg);padding:9px 12px;max-width:300px;font-size:.76rem;line-height:1.55;text-align:left"></div>
     </div>
     <div style="font-size:.72rem;color:var(--slate);margin:0 0 12px 2px">
       <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--brand-grad);vertical-align:-1px"></span>
       <b style="color:var(--brand)">加粗圆点 = 你检索到的论文</b> ·
-      <span style="display:inline-block;width:3px;height:11px;background:#c4c9d4;vertical-align:-2px;margin-left:4px"></span> 灰色刻度 = 领域奠基经典 · 点击任意指针查看论文详情
+      <span style="display:inline-block;width:3px;height:11px;background:#c4c9d4;vertical-align:-2px;margin-left:4px"></span> 灰色刻度 = 领域奠基经典 · 点击任意指针查看论文详情 ·
+      <b style="color:var(--brand)">🔍 拖动时期交界分隔符调整各时期宽度 · 点击色带放大该时期 · 滚轮缩放 · 拖动平移 · 双击复位</b>
     </div>
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
       <span style="font-size:.82rem;color:var(--slate);white-space:nowrap">图谱生长至</span>
@@ -2484,9 +2547,115 @@ function tlPaint() {
     box.querySelector("#tl-year").textContent = s.value + "年";
     tlPaint();
   };
+  // ---- 缩放/平移交互 ----
+  const zv = box.querySelector("#tl-zv");
+  zfPaint();   // 初始渲染（窗口=全年份范围）
+  let drag = null;
+  zv.onpointerdown = e => {
+    const v = window._tlView || {s: FULL_L, e: FULL_R};
+    drag = {x: e.clientX, s: v.s, e: v.e, moved: false};
+    try { zv.setPointerCapture(e.pointerId); } catch (_) {}
+    zv.style.cursor = "grabbing";
+  };
+  zv.onpointermove = e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 5) drag.moved = true;
+    if (!drag.moved) return;
+    const dy = dx / zv.clientWidth * (drag.e - drag.s);
+    setView(drag.s - dy, drag.e - dy);
+  };
+  zv.onpointerup = () => {
+    // 拖动过的抬起抑制随后的click（防误弹论文卡）
+    window._tlDragged = !!(drag && drag.moved);
+    drag = null;
+    zv.style.cursor = "grab";
+  };
+  zv.onwheel = e => {
+    e.preventDefault();
+    const rect = zv.getBoundingClientRect();
+    const r = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const v = window._tlView || {s: FULL_L, e: FULL_R};
+    const anchor = v.s + r * (v.e - v.s);
+    const f = e.deltaY > 0 ? 1.2 : 1 / 1.2;
+    const span2 = (v.e - v.s) * f;
+    let s2 = anchor - r * span2;
+    s2 = Math.max(FULL_L, Math.min(s2, FULL_R - span2));
+    setView(s2, s2 + span2);
+  };
+  zv.ondblclick = () => setView(FULL_L, FULL_R);
+  window._tlViewSet = setView;   // tlEraClick 复位/聚焦用
 }
-/* 指针点击 → 论文信息卡（不改滑块；再点同一指针或×关闭） */
+/* ---- 时期分隔符拖动（视觉比例调整） ----
+   每个时期有相对权重 m_i（默认1，存localStorage按任务保留），
+   时期视觉宽度 = 窗口交集年数×m_i 归一化。拖动交界分隔符在相邻
+   两个时期之间转移宽度（其他时期不动），指针在时期内部按年份
+   线性映射——经典密集的时期拖宽后指针自然散开。双击分隔符复位。 */
+function tlEraDims(v) {
+  const n = TL.eras.length;
+  let M;
+  try { M = JSON.parse(localStorage.getItem(
+    "tlWeights_" + (CUR && CUR.tid || "x"))); } catch (_) {}
+  if (!Array.isArray(M) || M.length !== n) M = Array(n).fill(1);
+  const D = TL.eras.map(e =>
+    Math.max(0, Math.min(e.end + 1, v.e) - Math.max(e.start, v.s)));
+  const raw = D.map((d, i) => d * M[i]);
+  const sum = raw.reduce((a, b) => a + b, 0) || 1;
+  return {M, D, W: raw.map(w => w / sum * 100)};
+}
+function tlMSave(M) {
+  try { localStorage.setItem("tlWeights_" + (CUR && CUR.tid || "x"),
+    JSON.stringify(M)); } catch (_) {}
+}
+function tlDivDown(ev, j) {
+  ev.stopPropagation(); ev.preventDefault();
+  if (!TL || !TL.eras || j < 0 || j + 1 >= TL.eras.length) return;
+  const zv = ev.target.closest("#tl-zv");
+  if (!zv) return;
+  const v = window._tlView || {s: TL.year_min, e: TL.year_max + 1};
+  const {M, D, W} = tlEraDims(v);
+  if (W[j] <= 0 || W[j + 1] <= 0) return;
+  const startX = ev.clientX, rect = zv.getBoundingClientRect();
+  const wj0 = W[j], total = W[j] + W[j + 1];   // 只在这两者间转移
+  const move = m => {
+    let wj = Math.max(4, Math.min(total - 4, wj0 +
+      (m.clientX - startX) / rect.width * 100));
+    const wj1 = total - wj;
+    // 权重池守恒: raw_j+raw_{j+1} 总量不变、其余时期 raw 不动 →
+    // 归一化后其他时期宽度精确不变，拖动只在两侧间转移
+    const sumRaw = D.map((d, i) => d * M[i]).reduce((a, b) => a + b, 0);
+    M[j] = wj / 100 * sumRaw / Math.max(1, D[j]);
+    M[j + 1] = wj1 / 100 * sumRaw / Math.max(1, D[j + 1]);
+    tlMSave(M);
+    if (window._tlZf) window._tlZf();
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", () =>
+    window.removeEventListener("pointermove", move), {once: true});
+}
+function tlDivReset() {
+  if (!TL) return;
+  tlMSave(Array(TL.eras.length).fill(1));
+  if (window._tlZf) window._tlZf();
+}
+/* 点击时代段色带 → 单独放大到该时期（再点同一时段复位全览） */
+function tlEraClick(i) {
+  if (window._tlDragged) { window._tlDragged = false; return; }
+  if (!TL || !TL.eras || !TL.eras[i] || !window._tlViewSet) return;
+  const L = TL.year_min, R = TL.year_max + 1;
+  const e = TL.eras[i];
+  const v = window._tlView || {s: L, e: R};
+  const tgtS = Math.max(L, e.start - 1), tgtE = Math.min(R, e.end + 2);
+  // 已在该时段窗口（含边距）→ 复位全览；否则聚焦该时段
+  if (Math.abs(v.s - tgtS) < .5 && Math.abs(v.e - tgtE) < .5) {
+    window._tlViewSet(L, R);
+  } else {
+    window._tlViewSet(tgtS, tgtE);
+  }
+}
+/* 指针点击 → 论文信息卡（不改滑块；拖动平移后不误触发；再点同一指针或×关闭） */
 function tlPinClick(idx) {
+  if (window._tlDragged) { window._tlDragged = false; return; }
   const card = document.getElementById("tl-pin-card");
   const p = (window._tlPins || [])[idx];
   if (!card || !p) return;
@@ -2512,40 +2681,91 @@ function tlPinClick(idx) {
     ${m.abstract ? `<div style="color:var(--slate);font-size:.72rem;line-height:1.5">${esc(m.abstract.slice(0, 140))}${m.abstract.length > 140 ? "…" : ""}</div>` : ""}`;
   card.style.display = "block";
 }
-/* 引用图谱坐标系坐标轴（vis世界坐标绘制，随缩放平移）
-   x轴=时间（底部），y轴=被引数对数刻度（左侧） */
-function drawRelAxes(ctx, xOf, yOf, yMinG, yMaxG) {
-  ctx.strokeStyle = "#cbd5e1";
-  ctx.fillStyle = "#8b95a7";
-  ctx.lineWidth = 1.5;
-  ctx.font = "15px sans-serif";
-  // x轴（时间：左老右新）
-  ctx.beginPath();
-  ctx.moveTo(xOf(yMinG) - 26, 408);
-  ctx.lineTo(xOf(yMaxG) + 50, 408);
-  ctx.stroke();
-  ctx.textAlign = "center";
-  const xStep = (yMaxG - yMinG) > 60 ? 10 : 5;
-  for (let yr = Math.ceil(yMinG / xStep) * xStep; yr <= yMaxG; yr += xStep) {
-    const x = xOf(yr);
-    ctx.beginPath(); ctx.moveTo(x, 408); ctx.lineTo(x, 402); ctx.stroke();
-    ctx.fillText(String(yr), x, 422);
-  }
-  ctx.textAlign = "left";
-  ctx.fillText("时间（老→新）→", xOf(yMaxG) - 100, 422);
-  // y轴（被引数，对数刻度：越上越高被引）
-  ctx.beginPath();
-  ctx.moveTo(-780, yOf(100000) - 16);
-  ctx.lineTo(-780, yOf(0) + 18);
-  ctx.stroke();
-  ctx.textAlign = "right";
-  [[10, "10"], [100, "100"], [1000, "1千"], [10000, "1万"],
-   [100000, "10万"]].forEach(([c, t]) => {
-    const y = yOf(c);
-    ctx.beginPath(); ctx.moveTo(-780, y); ctx.lineTo(-774, y); ctx.stroke();
-    ctx.fillText("被引" + t, -786, y + 5);
+/* ---- 星图/星座交互 ----
+   初始: 全部边隐藏，physics关闭，节点按时间序排成矩形网格
+   （从左到右、从上到下，老的在左上新的在右下），位置带抖动不呆板，
+   整体呈矩形，可拖动。
+   点击节点: 开启physics，与它相连的边显形，弹簧力把邻居"拉过来"聚成
+   星座，视口动画聚焦到该簇并居中；其余节点虚化（半透明+淡字）远去。
+   点击空白/返回按钮: 关闭physics、节点回到网格位置，恢复孤立态。
+   右侧前因后果面板同步联动。 */
+/* id哈希伪随机（确定性）: 抖动量每次一致 */
+function relSrand(s) {
+  let h = 2166136261;
+  for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return ((h >>> 0) % 1000000) / 1000000;
+}
+/* 矩形网格布局: 按年份升序从左到右、从上到下排列，最后一行居中；
+   每个节点位置叠加确定性抖动（±18, ±22），不呆板但整体成矩形 */
+let relGridMap = {};   // id -> [x, y]
+function relGridLayout(nodesList) {
+  const sorted = [...nodesList].sort((a, b) =>
+    ((a.year == null ? 9999 : a.year) - (b.year == null ? 9999 : b.year)) ||
+    (a.id < b.id ? -1 : 1));
+  const n = sorted.length;
+  const cols = Math.max(3, Math.ceil(Math.sqrt(n * 1.7)));
+  const rows = Math.ceil(n / cols);
+  const xStep = 95, yStep = 125;
+  const lastCount = n - (rows - 1) * cols;
+  relGridMap = {};
+  sorted.forEach((nd, i) => {
+    const col = i % cols, row = Math.floor(i / cols);
+    // 最后一行不满时整体居中
+    const rowOff = row === rows - 1 ? ((cols - lastCount) * xStep) / 2 : 0;
+    relGridMap[nd.id] = [
+      col * xStep - ((cols - 1) * xStep) / 2 + rowOff +
+        (relSrand(nd.id + "|gx") - .5) * 36,
+      row * yStep - ((rows - 1) * yStep) / 2 +
+        (relSrand(nd.id + "|gy") - .5) * 44];
   });
-  ctx.fillText("被引数（对数）", -786, yOf(100000) - 22);
+}
+function relConstellation(id) {
+  if (!relNetwork || !REL) return;
+  const nb = new Set();
+  if (id) nb.add(id);
+  const eUps = relNetwork.body.data.edges.get().map(e => {
+    const on = id && (e.from === id || e.to === id);
+    if (on) { nb.add(e.from); nb.add(e.to); }
+    return {id: e.id, hidden: !on};
+  });
+  relNetwork.body.data.edges.update(eUps);
+  const DIM_BG = "rgba(226,232,240,.22)", DIM_BD = "rgba(148,163,184,.30)",
+        DIM_TX = "rgba(148,163,184,.45)";
+  const nUps = relNetwork.body.data.nodes.get().map(o => {
+    const n = (REL.nodes || []).find(x => x.id === o.id);
+    if (id && !nb.has(o.id)) {
+      return {id: o.id, opacity: .22, color: {background: DIM_BG, border: DIM_BD},
+              font: {size: 10, color: DIM_TX}, shadow: {enabled: false}};
+    }
+    // 恢复本色（检索集论文=大蓝点光晕 / 外部经典=小紫点）
+    const ext = n && n.ext;
+    return {id: o.id, opacity: 1,
+            color: ext ? {background: "#c4b5fd", border: "#8f6ede"}
+                       : {background: "#6366f1", border: "#ffffff"},
+            borderWidth: ext ? 1.5 : 2.5,
+            font: {size: ext ? 10 : 12, color: ext ? "#8f6ede" : "#343434"},
+            shadow: ext ? {enabled: true, size: 6, x: 0, y: 0,
+                           color: "rgba(143,110,222,.30)"}
+                        : {enabled: true, size: 14, x: 0, y: 0,
+                           color: "rgba(99,102,241,.45)"}};
+  });
+  relNetwork.body.data.nodes.update(nUps);
+  if (id) {
+    // 开启物理: 边显形后弹簧力把邻居从网格各处"拉过来"聚成星座
+    relNetwork.setOptions({physics: {enabled: true}});
+    relNetwork.fit({nodes: [...nb], animation:
+      {duration: 700, easingFunction: "easeInOutQuad"}});
+  } else {
+    // 关闭物理并回到矩形网格位置（清除聚拢/拖动痕迹）
+    relNetwork.setOptions({physics: {enabled: false}});
+    relNetwork.body.data.nodes.get().forEach(o => {
+      const p = relGridMap[o.id];
+      if (p) relNetwork.body.data.nodes.update({id: o.id, x: p[0], y: p[1]});
+    });
+    relNetwork.fit({animation:
+      {duration: 500, easingFunction: "easeInOutQuad"}});
+  }
+  relFocus(id);   // 右侧前因/后果面板联动
 }
 
 const GUIDE_MD = `## 欢迎使用本系统 —— 3分钟看懂它是做什么的
