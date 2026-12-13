@@ -2400,16 +2400,22 @@ function tlPaint() {
   const ERA_COLORS = ["#5b8def", "#8f6ede", "#3fa796", "#e0a13f", "#d96a6a"];
   const eraColor = i => ERA_COLORS[i % ERA_COLORS.length];
   const span = Math.max(1, yMax - yMin + 1);
+  // 年份→坐标映射: posOf=年份单元左边界, posC=年份单元中心(%)
+  // 色带/指针/刻度尺共用同一坐标系, 保证时间与轴严格对齐
+  const posOf = y => ((y - yMin) / span) * 100;
+  const posC = y => ((y - yMin + 0.5) / span) * 100;
 
-  // 时代段色带（宽度按年份跨度比例）
+  // 时代段色带（绝对定位, left/width 与指针轴同一坐标系, 不再用flex+最小宽度）
   const bands = TL.eras.map((e, i) => {
-    const w = Math.max(6, ((e.end - e.start + 1) / span) * 100);
+    const l = posOf(e.start);
+    const w = Math.max(1.5, posOf(e.end + 1) - l);
     const reached = e.end <= yCur;
     const partial = e.start <= yCur && e.end > yCur;
-    return `<div style="flex:0 0 ${w}%;background:${eraColor(i)};opacity:${reached ? .92 : partial ? .5 : .18};
-      color:#fff;padding:6px 8px;border-radius:6px 6px 0 0;font-size:.78rem;text-align:center;overflow:hidden">
+    return `<div style="position:absolute;left:${l}%;width:${w}%;top:0;height:100%;
+      background:${eraColor(i)};opacity:${reached ? .92 : partial ? .5 : .18};
+      color:#fff;padding:5px 4px;border-radius:6px 6px 0 0;font-size:.76rem;text-align:center;overflow:hidden">
       <div style="font-weight:700;white-space:nowrap">${esc(e.label || "时段")}</div>
-      <div style="opacity:.85">${e.start}–${e.end}</div></div>`;
+      <div style="opacity:.85;white-space:nowrap">${e.start}–${e.end}</div></div>`;
   }).join("");
 
   // 里程碑卡片（年份 ≤ 滑块值）
@@ -2451,16 +2457,15 @@ function tlPaint() {
   // 按时间顺序把全部里程碑钉在一条水平轨道上: 外部经典=灰色细刻度，
   // 检索集论文=品牌色圆点+加粗标题标签——一眼看出自己的检索内容
   // 落在领域时间轴的什么位置；点击任意指针弹出论文信息卡（不动滑块）
-  const posOf = y => ((y - yMin) / span) * 100;
   const byYr = {};
   TL.milestones.forEach(m => { (byYr[m.year] = byYr[m.year] || []).push(m); });
   const pins = [];
   Object.keys(byYr).map(Number).sort((a, b) => a - b).forEach(y => {
     const arr = byYr[y];
     arr.forEach((m, i) => {
-      // 同年多篇左右错开（±1.1%/篇），标签上下交错防重叠
-      const off = arr.length > 1 ? (i - (arr.length - 1) / 2) * 2.2 : 0;
-      pins.push({m, left: Math.min(99.2, Math.max(0.8, posOf(y) + off)),
+      // 同年多篇左右错开，标签上下交错防重叠（以年份单元中心为基准）
+      const off = arr.length > 1 ? (i - (arr.length - 1) / 2) * 1.8 : 0;
+      pins.push({m, left: Math.min(99.2, Math.max(0.8, posC(y) + off)),
                  row: i % 2});
     });
   });
@@ -2474,13 +2479,22 @@ function tlPaint() {
       `<span title="${esc(tip)}" ${click} style="position:absolute;left:${labelLeft}%;top:${row ? 40 : 24}px;transform:translateX(-50%);display:inline-block;max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.68rem;font-weight:700;color:var(--brand);cursor:pointer">${esc(m.title.slice(0, 16))}</span>`;
   }).join("");
 
+  // 年份刻度尺（与色带/指针同一坐标系，直观校准时间对应）
+  const tStep = span <= 10 ? 1 : span <= 22 ? 2 : span <= 45 ? 5 : 10;
+  const ticks = [];
+  for (let y = Math.ceil(yMin / tStep) * tStep; y <= yMax; y += tStep) {
+    ticks.push(`<span style="position:absolute;left:${posC(y)}%;transform:translateX(-50%);
+      font-size:.68rem;color:var(--muted);white-space:nowrap">${y}</span>`);
+  }
+
   box.innerHTML = `
     <div class="graph-head">🕐 研究时间轴 —— 这个领域怎么走到今天</div>
     <div class="graph-cap">里程碑评分 = 被引数 + 检索集内被引×2；<span style="color:#8f6ede">◆=检索集论文引用的外部奠基经典</span>；编年史由AI按材料撰写（引用编号可回溯真实论文）</div>
-    <div style="display:flex;margin-bottom:4px">${bands}<div style="flex:1"></div></div>
+    <div style="position:relative;height:46px;margin-bottom:2px">${bands}</div>
     <div style="position:relative;height:58px;margin:0 0 2px;background:linear-gradient(#e2e7f2,#e2e7f2) center/100% 2px no-repeat">${pinHtml}
       <div id="tl-pin-card" style="display:none;position:absolute;top:0;transform:translateX(-50%);z-index:20;background:#fff;border:1px solid var(--brand);border-radius:10px;box-shadow:var(--shadow-lg);padding:9px 12px;max-width:300px;font-size:.76rem;line-height:1.55;text-align:left"></div>
     </div>
+    <div style="position:relative;height:15px;border-top:1px dashed var(--border);margin:0 0 10px">${ticks.join("")}</div>
     <div style="font-size:.72rem;color:var(--slate);margin:0 0 12px 2px">
       <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--brand-grad);vertical-align:-1px"></span>
       <b style="color:var(--brand)">加粗圆点 = 你检索到的论文</b> ·
