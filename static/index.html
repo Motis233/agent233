@@ -2535,7 +2535,7 @@ function tlPaint() {
       if (W[i] <= 0 || W[i + 1] <= 0) return "";
       return `<span onpointerdown="tlDivDown(event,${i})" ondblclick="tlDivReset()"
         title="拖动调整两侧时期的显示宽度比例（双击恢复默认）"
-        style="position:absolute;left:${acc2}%;top:-6px;bottom:-6px;width:12px;
+        style="position:absolute;left:${acc2}%;top:0;bottom:0;width:12px;
           transform:translateX(-50%);cursor:col-resize;z-index:15">
         <span style="position:absolute;left:50%;top:0;bottom:0;width:3.5px;
           transform:translateX(-50%);background:#fff;border:1px solid var(--brand);
@@ -2575,7 +2575,9 @@ function tlPaint() {
     });
     const pinHtml = pins.map(({m, left, row = 0}, idx) => {
       const tip = `${m.cid} ${m.year}年 《${m.title}》 被引${m.cited_by}`;
-      const click = `onclick="tlPinClick(${idx})"`;
+      // 指针元素阻断pointerdown冒泡: 防止外层zv启动拖拽捕获
+      // (setPointerCapture会把click重定向到zv, 指针onclick收不到)
+      const click = `onpointerdown="event.stopPropagation()" onclick="tlPinClick(${idx})"`;
       if (m.ext) return `<span title="${esc(tip)}" ${click} onmouseover="this.style.background='#8f6ede'" onmouseout="this.style.background='#c4c9d4'" style="position:absolute;left:${left}%;top:10px;width:3px;height:13px;background:#c4c9d4;cursor:pointer"></span>`;
       const labelTop = 24 + row * 16;   // 贪心分行后的行位
       const cLeft = Math.min(94, Math.max(6, left));
@@ -2679,6 +2681,9 @@ function tlPaint() {
   zfPaint();   // 初始渲染（窗口=全年份范围）
   let drag = null;
   zv.onpointerdown = e => {
+    // 点击可点元素(色带/指针/标签/分隔符)时不启动拖拽捕获——
+    // setPointerCapture会把click重定向到zv, 元素的onclick收不到
+    if (e.target.closest && e.target.closest("[onclick]")) return;
     const v = window._tlView || {s: FULL_L, e: FULL_R};
     drag = {x: e.clientX, s: v.s, e: v.e, moved: false};
     try { zv.setPointerCapture(e.pointerId); } catch (_) {}
