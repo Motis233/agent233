@@ -119,7 +119,7 @@ button:active { transform: scale(.98); }
                     border-radius: 8px; background: none; border: none;
                     color: var(--ink); font-weight: 500; white-space: nowrap; }
 .more-menu button:hover { background: var(--brand-lt); color: var(--brand); }
-.tab-body { padding-top: 14px; max-height: calc(100vh - 300px); overflow-y: auto; }
+.tab-body { padding-top: 14px; max-height: calc(100vh - 205px); overflow-y: auto; }
 .md { line-height: 1.85; }
 .md h1, .md h2 { border-bottom: 1px solid var(--border); padding-bottom: 6px; margin: 16px 0 10px; }
 .md h3 { margin: 14px 0 6px; }
@@ -135,8 +135,7 @@ button:active { transform: scale(.98); }
 .md a { color: var(--brand); }
 
 /* 统计条 */
-#stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-            gap: 10px; margin: 14px 0 2px; }
+/* 统计条已按需求移除（2026-12-13），数据保留在核验明细/盲区标签内 */
 .stat { background: linear-gradient(180deg, #fff, #fafbff); border: 1px solid var(--border);
         border-radius: 12px; padding: 10px 12px; text-align: center;
         box-shadow: var(--shadow); transition: transform .15s, box-shadow .15s; }
@@ -668,7 +667,6 @@ iframe { width: 100%; height: 540px; border: 1px solid var(--border); border-rad
           <span id="res-hallu" class="badge hidden"></span>
           <button id="btn-back-bridge" class="br-back hidden" onclick="brBack()">← 返回中转页</button>
         </div>
-        <div id="stat-row" class="hidden"></div>
         <div id="res-err" class="hidden">
           <div class="err-banner"></div>
           <details>
@@ -1559,25 +1557,6 @@ async function showResult(id, t, live = false) {
     READY.clear(); RENDERED.clear(); LIVE = false;
     renderSearch(); renderCards(); renderReview();
     renderSurvey(); renderBlind(); renderConflicts(); renderTable(); renderGraph(); renderGuide(); renderTimeline();
-  }
-
-  // 统计条
-  const revRows = Array.isArray(r.review) ? r.review : [];
-  if (metaList().length || revRows.length) {
-    const total = revRows.length;
-    const okN = revRows.filter(v => v && !v.hallucination &&
-      v.quote_alignment && v.verdict && v.verdict.verdict === "supported").length;
-    const halluN = revRows.filter(v => v && v.hallucination).length;
-    const stat = (v, k, cls) => `<div class="stat"><div class="v ${cls || ""}">${v}</div><div class="k">${k}</div></div>`;
-    const sr = $("#stat-row");
-    sr.innerHTML =
-      stat(metaList().length, "收录论文") +
-      (total ? stat(total, "声明总数") + stat(okN, "可信声明") +
-        stat(halluN, "剔除幻觉", halluN ? "bad" : "") +
-        (t.hallucination_rate != null ? stat((t.hallucination_rate * 100).toFixed(1) + "%", "幻觉率",
-          t.hallucination_rate <= 0.12 ? "" : "bad") : "")
-        : "");
-    sr.classList.remove("hidden");
   }
 }
 
