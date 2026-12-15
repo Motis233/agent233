@@ -25,7 +25,7 @@ body { font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, san
        color: var(--ink); font-size: 15px;
        /* 长英文词/URL/公式允许折行，不再把布局撑出横向滚动条 */
        overflow-wrap: break-word; }
-.wrap { max-width: 1560px; margin: 0 auto; padding: 20px 16px 32px; }
+.wrap { max-width: 1720px; margin: 0 auto; padding: 14px 16px 24px; }
 header { display: flex; align-items: center; gap: 12px; padding: 4px 0 18px; }
 header h1 { font-size: 23px; letter-spacing: .2px;
             background: var(--brand-grad); -webkit-background-clip: text;
@@ -41,6 +41,9 @@ header .sub { color: var(--muted); font-size: 13.5px; }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
 
 .layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
+/* 侧栏收起(2026-12-15): 结果占满整个屏幕宽度, 再点按钮恢复 */
+body.side-hidden .layout { grid-template-columns: 0 minmax(0, 1fr); gap: 0; }
+body.side-hidden .layout > #side { display: none; }
 .card { background: var(--card); border: 1px solid var(--border);
         border-radius: 14px; padding: 16px; box-shadow: var(--shadow);
         animation: fadeUp .3s ease both; }
@@ -119,7 +122,7 @@ button:active { transform: scale(.98); }
                     border-radius: 8px; background: none; border: none;
                     color: var(--ink); font-weight: 500; white-space: nowrap; }
 .more-menu button:hover { background: var(--brand-lt); color: var(--brand); }
-.tab-body { padding-top: 14px; max-height: calc(100vh - 205px); overflow-y: auto; }
+.tab-body { padding-top: 14px; }   /* 2026-12-15: 取消max-height小框限制——内容自然展开, 整页滚动（上游PR#33全屏化） */
 .md { line-height: 1.85; }
 .md h1, .md h2 { border-bottom: 1px solid var(--border); padding-bottom: 6px; margin: 16px 0 10px; }
 .md h3 { margin: 14px 0 6px; }
@@ -134,18 +137,18 @@ button:active { transform: scale(.98); }
            padding: 1px 5px; font-size: 12.5px; }
 .md a { color: var(--brand); }
 
-/* 统计条 */
-/* 统计条已按需求移除（2026-12-13），数据保留在核验明细/盲区标签内 */
+/* 统计条已按需求移除（2026-12-13），数据保留在核验明细/盲区标签内；
+   上游PR#33曾以紧凑版恢复统计条，此处维持移除（无#stat-row元素，CSS一并去掉） */
 .stat { background: linear-gradient(180deg, #fff, #fafbff); border: 1px solid var(--border);
-        border-radius: 12px; padding: 10px 12px; text-align: center;
+        border-radius: 9px; padding: 4px 10px; text-align: center;
         box-shadow: var(--shadow); transition: transform .15s, box-shadow .15s; }
-.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
-.stat .v { font-size: 22px; font-weight: 800;
+.stat:hover { transform: translateY(-1px); box-shadow: var(--shadow-lg); }
+.stat .v { font-size: 16px; font-weight: 800;
            background: var(--brand-grad); -webkit-background-clip: text;
            background-clip: text; color: transparent; }
 .stat .v.bad { background: linear-gradient(135deg, #b91c1c, #ef4444);
                -webkit-background-clip: text; background-clip: text; color: transparent; }
-.stat .k { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.stat .k { font-size: 11px; color: var(--muted); margin-top: 0; }
 
 /* 论文卡片 */
 .paper-card { display: flex; align-items: center; gap: 12px; border: 1px solid var(--border);
@@ -214,7 +217,7 @@ button:active { transform: scale(.98); }
   padding: 12px 14px; font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px;
   line-height: 1.7; max-height: 340px; overflow: auto; white-space: pre-wrap;
   word-break: break-all; border: 1px solid #1e2a44; }
-iframe { width: 100%; height: 540px; border: 1px solid var(--border); border-radius: 12px;
+iframe { width: 100%; height: calc(100vh - 220px); min-height: 560px; border: 1px solid var(--border); border-radius: 12px;
          background: #fff; }
 .graph-head { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
 .graph-cap { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
@@ -583,11 +586,12 @@ iframe { width: 100%; height: 540px; border: 1px solid var(--border); border-rad
     <h1>📚 文献综述 Agent</h1>
     <span class="sub">多Agent流水线 · 两级幻觉核验 · 证据链穿透</span>
     <span id="hdr-badge" class="badge hidden"></span>
+    <button id="btn-side" class="act-btn ghost" style="margin-left:auto;flex:none;font-size:12.5px;padding:4px 10px">◀ 收起侧栏</button>
   </header>
 
   <div class="layout">
     <!-- 左栏 -->
-    <div>
+    <div id="side">
       <div class="card">
         <textarea id="topic" placeholder="输入研究主题，例如：脉冲神经网络的训练方法"></textarea>
         <div class="form-row">
@@ -2625,6 +2629,7 @@ function tlPaint() {
         🔥被引 ${m.cited_by} · 🕸检索集内被引 ${m.in_degree}</div>
       ${m.abstract ? `<details><summary style="cursor:pointer;font-size:.75rem;color:var(--brand)">摘要</summary>
         <div style="font-size:.76rem;color:var(--slate);line-height:1.5;margin-top:4px">${esc(m.abstract)}…</div></details>` : ""}
+      <div style="margin-top:6px"><button class="mini-btn" onclick="openMilestonePdf('${esc(m.id)}', ${m.ext ? 1 : 0})">📄 原文核对</button></div>
     </div>`;
   }).join("");
 
@@ -2659,7 +2664,11 @@ function tlPaint() {
     <div id="tl-zv" style="position:relative;overflow:hidden;cursor:grab;user-select:none;touch-action:none">
       <div id="tl-zb" style="position:relative;height:44px"></div>
       <div style="height:74px"></div>
-      <div id="tl-pin-card" style="display:none;position:absolute;top:44px;transform:translateX(-50%);z-index:20;background:#fff;border:1px solid var(--brand);border-radius:10px;box-shadow:var(--shadow-lg);padding:9px 12px;max-width:300px;font-size:.76rem;line-height:1.55;text-align:left"></div>
+    </div>
+    <!-- 弹卡放zv外(2026-12-15): zv overflow:hidden会把从top:44px向下
+         延伸的弹卡底部裁掉——「原文核对」按钮恰好被裁不可见 -->
+    <div id="tl-pin-card-wrap" style="position:relative;margin:-6px 0 6px">
+      <div id="tl-pin-card" style="display:none;position:relative;transform:none;z-index:20;background:#fff;border:1px solid var(--brand);border-radius:10px;box-shadow:var(--shadow-lg);padding:9px 12px;max-width:420px;font-size:.76rem;line-height:1.55;text-align:left"></div>
     </div>
     <div id="tl-ticks" style="position:relative;height:15px;border-top:1px dashed var(--border);margin:0 0 10px"></div>
     <div style="font-size:.72rem;color:var(--slate);margin:0 0 12px 2px">
@@ -2816,7 +2825,8 @@ function tlPinClick(idx) {
       <span style="font-size:.7rem;color:var(--slate)">🔥被引 ${m.cited_by} · 🕸检索集内被引 ${m.in_degree}</span>
     </div>
     <div style="font-weight:700;font-size:.8rem;line-height:1.4;margin-bottom:3px">${esc(m.title)}</div>
-    ${m.abstract ? `<div style="color:var(--slate);font-size:.72rem;line-height:1.5">${esc(m.abstract.slice(0, 140))}${m.abstract.length > 140 ? "…" : ""}</div>` : ""}`;
+    ${m.abstract ? `<div style="color:var(--slate);font-size:.72rem;line-height:1.5">${esc(m.abstract.slice(0, 140))}${m.abstract.length > 140 ? "…" : ""}</div>` : ""}
+    <div style="margin-top:5px"><button class="mini-btn" onpointerdown="event.stopPropagation()" onclick="event.stopPropagation();openMilestonePdf('${esc(m.id)}', ${m.ext ? 1 : 0})">📄 原文核对</button></div>`;
   card.style.display = "block";
 }
 /* ---- 星图/星座交互 ----
@@ -3111,6 +3121,44 @@ function quoteNote(id, page, snippet) {
   jumpPage(id, page);
 }
 
+/* ---- 时间轴 → PDF原文核对（2026-12-15）----
+   点击里程碑卡片「📄 原文核对」：切到论文原文标签页, 等待阅读器
+   就绪后定位该论文PDF第1页。外部经典(ext)未参与检索下载、无本地
+   PDF, 明确提示而不是给出404。 */
+async function openMilestonePdf(id, ext) {
+  // 标题从里程碑数据反查（避免onclick内嵌标题字符串的引号转义问题）
+  const m = (TL.milestones || []).find(x => x.id === id);
+  const title = m ? m.title : id;
+  if (ext) {
+    toast(`《${title}》是外部奠基经典（引用链挖掘引入，未参与检索下载），本地无PDF原文`);
+    return;
+  }
+  // 1) 程序化切到「论文原文」标签（复用其onclick: 切换显隐+触发renderReader）
+  const btn = document.querySelector('.tabs button[data-tab="reader"]');
+  if (!btn) { toast("未找到论文原文标签"); return; }
+  btn.click();
+  // 2) renderReader是async(需拉取/api/pdfs): 轮询等iframe就绪(3秒超时)
+  const t0 = Date.now();
+  while (!$("#reader-frame") && Date.now() - t0 < 3000) {
+    await new Promise(r => setTimeout(r, 60));
+  }
+  const frame = $("#reader-frame");
+  if (!frame) { toast("原文阅读器加载失败，请重试"); return; }
+  // 3) 确认该里程碑论文确有本地PDF
+  let ids = [];
+  try { ids = (await api("/api/pdfs")).ids || []; } catch (e) {}
+  if (!ids.includes(id)) {
+    toast(`《${title}》无本地PDF（检索时未下载成功）`);
+    return;
+  }
+  // 4) 定位并打开(第1页起核对)
+  $("#reader-sel").value = id;
+  readerId = id;
+  updateReader();
+  frame.src = `/api/pdf/${id}${pwq()}#page=1`;
+  toast(`已打开原文PDF: 《${title}》——请逐页核对时间轴信息`);
+}
+
 /* ---- 标签: 对比阅读（双文献并排卡片） ---- */
 function renderCompare() {
   const meta = metaList();
@@ -3262,6 +3310,11 @@ function gapUseTopic(a, b) {
 $("#gap-scan-btn").onclick = gapScan;
 
 /* tabs 切换（含懒加载标签页） */
+/* 侧栏收起/展开(2026-12-15): 收起后结果占满整个屏幕宽度 */
+$("#btn-side").onclick = () => {
+  const hidden = document.body.classList.toggle("side-hidden");
+  $("#btn-side").textContent = hidden ? "▶ 显示侧栏" : "◀ 收起侧栏";
+};
 document.querySelectorAll(".tabs button[data-tab]").forEach(b => {
   b.onclick = () => {
     document.querySelectorAll(".tabs button").forEach(x => x.classList.remove("on"));
