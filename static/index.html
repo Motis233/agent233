@@ -41,6 +41,9 @@ header .sub { color: var(--muted); font-size: 13.5px; }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
 
 .layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
+/* 侧栏收起(2026-12-15): 结果占满整个屏幕宽度, 再点按钮恢复 */
+body.side-hidden .layout { grid-template-columns: 0 minmax(0, 1fr); gap: 0; }
+body.side-hidden .layout > #side { display: none; }
 .card { background: var(--card); border: 1px solid var(--border);
         border-radius: 14px; padding: 16px; box-shadow: var(--shadow);
         animation: fadeUp .3s ease both; }
@@ -119,7 +122,7 @@ button:active { transform: scale(.98); }
                     border-radius: 8px; background: none; border: none;
                     color: var(--ink); font-weight: 500; white-space: nowrap; }
 .more-menu button:hover { background: var(--brand-lt); color: var(--brand); }
-.tab-body { padding-top: 14px; max-height: calc(100vh - 300px); overflow-y: auto; }
+.tab-body { padding-top: 14px; }   /* 2026-12-15: 取消max-height小框限制——内容自然展开, 整页滚动 */
 .md { line-height: 1.85; }
 .md h1, .md h2 { border-bottom: 1px solid var(--border); padding-bottom: 6px; margin: 16px 0 10px; }
 .md h3 { margin: 14px 0 6px; }
@@ -215,7 +218,7 @@ button:active { transform: scale(.98); }
   padding: 12px 14px; font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px;
   line-height: 1.7; max-height: 340px; overflow: auto; white-space: pre-wrap;
   word-break: break-all; border: 1px solid #1e2a44; }
-iframe { width: 100%; height: calc(100vh - 300px); min-height: 520px; border: 1px solid var(--border); border-radius: 12px;
+iframe { width: 100%; height: calc(100vh - 220px); min-height: 560px; border: 1px solid var(--border); border-radius: 12px;
          background: #fff; }
 .graph-head { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
 .graph-cap { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
@@ -584,11 +587,12 @@ iframe { width: 100%; height: calc(100vh - 300px); min-height: 520px; border: 1p
     <h1>📚 文献综述 Agent</h1>
     <span class="sub">多Agent流水线 · 两级幻觉核验 · 证据链穿透</span>
     <span id="hdr-badge" class="badge hidden"></span>
+    <button id="btn-side" class="act-btn ghost" style="margin-left:auto;flex:none;font-size:12.5px;padding:4px 10px">◀ 收起侧栏</button>
   </header>
 
   <div class="layout">
     <!-- 左栏 -->
-    <div>
+    <div id="side">
       <div class="card">
         <textarea id="topic" placeholder="输入研究主题，例如：脉冲神经网络的训练方法"></textarea>
         <div class="form-row">
@@ -3219,6 +3223,11 @@ function renderCmpBody() {
 }
 
 /* tabs 切换（含懒加载标签页） */
+/* 侧栏收起/展开(2026-12-15): 收起后结果占满整个屏幕宽度 */
+$("#btn-side").onclick = () => {
+  const hidden = document.body.classList.toggle("side-hidden");
+  $("#btn-side").textContent = hidden ? "▶ 显示侧栏" : "◀ 收起侧栏";
+};
 document.querySelectorAll(".tabs button[data-tab]").forEach(b => {
   b.onclick = () => {
     document.querySelectorAll(".tabs button").forEach(x => x.classList.remove("on"));
