@@ -1433,6 +1433,11 @@ async def index_no_cache():
 
 
 app.mount("/assets", StaticFiles(directory=ASSETS), name="assets")
+# 图谱/时间轴HTML（pyvis生成）引用 /lib/bindings/utils.js——
+# 云端不挂载就404，初始化脚本中断导致布局退化为非蛛网状（2026-12-15实测）
+_LIB = os.path.join(BASE, "lib")
+if os.path.isdir(_LIB):
+    app.mount("/lib", StaticFiles(directory=_LIB), name="lib")
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
 
 if __name__ == "__main__":
