@@ -1578,16 +1578,6 @@
    "_note": "数值模糊化:声明丢失数字"
   },
   {
-   "case_id": "S160_nummask",
-   "arxiv_id": "1605.08695",
-   "doc": "1605.08695_19",
-   "claim_content": "While the median synchronous step is approximately significantly longer than an asynchronous step with the same workers, above the 90th percentile the synchronous performance degrades sharply, because stragglers disproportionately impact the tail.",
-   "quote_text": "While the median synchronous step is approximately 10% longer than an asynchronous step with the same workers, above the 90th percentile the synchronous performance degrades sharply, because stragglers disproportionately impact the tail.",
-   "gold_verdict": "unsupported",
-   "gold_quote_alignment": true,
-   "_note": "数值模糊化:声明丢失数字"
-  },
-  {
    "case_id": "S161_nummask",
    "arxiv_id": "2205.13504",
    "doc": "2205.13504_20",

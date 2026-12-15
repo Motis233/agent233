@@ -393,18 +393,6 @@ iframe { width: 100%; height: calc(100vh - 220px); min-height: 560px; border: 1p
   border-radius: 8px; box-shadow: 0 18px 60px rgba(0, 0, 0, .5); background: #fff; }
 .vlb-cap { color: #e5e9f2; font-size: 12.5px; text-align: center;
   text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
-/* 统计证据槽（P1-2 研究空白用：检索式+计数+年趋势，替代 PDF 截图） */
-.vstat { margin-top: 10px; }
-.vst-tab { border-collapse: collapse; font-size: 12px; margin: 6px 0; width: 100%; }
-.vst-tab td { padding: 3px 8px; border-bottom: 1px dashed var(--border); color: var(--slate); }
-.vst-tab td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
-.vst-spark { display: flex; align-items: flex-end; gap: 6px; height: 50px; margin-top: 8px; }
-.vst-bar { display: flex; flex-direction: column; align-items: center;
-  justify-content: flex-end; flex: 1; height: 100%; }
-.vst-bar i { display: block; width: 70%; min-height: 2px; background: var(--brand);
-  border-radius: 2px 2px 0 0; }
-.vst-bar em { font-size: 10px; color: var(--muted); font-style: normal; margin-top: 2px; }
-.vst-cap { font-size: 11px; color: var(--muted); margin-top: 4px; }
 
 /* ---- 检索前引导（词云向导 · 旅程式设计 v2） ---- */
 #btn-ob { width: 100%; margin-top: 10px; background: var(--card); border: 1px solid var(--border);
@@ -627,19 +615,6 @@ iframe { width: 100%; height: calc(100vh - 220px); min-height: 560px; border: 1p
         <b style="font-size:13px">任务历史</b>
         <div id="task-list"><div class="empty" style="padding:16px">暂无任务</div></div>
       </div>
-
-      <!-- P1-2 选题雷达：不跑综述流水线，独立扫描 A×B 交叉空白 -->
-      <div class="card" style="margin-top:12px">
-        <b style="font-size:13px">🎯 选题雷达 · 研究空白发现</b>
-        <div style="font-size:11.5px;color:var(--muted);line-height:1.6;margin:5px 0 8px">
-          每行一组「领域A | 领域B」，用 OpenAlex 计数 + 同域对照判断红海/蓝海/空白，附完整检索式
-        </div>
-        <textarea id="gap-pairs" rows="3" style="width:100%;font-size:12px" spellcheck="false">large language model | industrial control
-spiking neural network | wireless communication
-graph neural network | power system state estimation</textarea>
-        <button id="gap-scan-btn" type="button" style="width:100%;margin-top:8px">🔎 扫描空白候选</button>
-        <div id="gap-status" style="font-size:11.5px;color:var(--muted);margin-top:6px;line-height:1.6"></div>
-      </div>
     </div>
 
     <!-- 右栏 -->
@@ -726,17 +701,6 @@ graph neural network | power system state estimation</textarea>
         <div class="tab-body hidden" id="tab-reader"></div>
         <div class="tab-body hidden" id="tab-compare"></div>
         <div class="tab-body hidden" id="tab-guide"></div>
-      </div>
-
-      <!-- P1-2 选题雷达结果（独立于综述任务） -->
-      <div id="gap-panel" class="hidden">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <b>🎯 选题雷达报告</b>
-          <span class="badge done" id="gap-badge">统计证据已就绪</span>
-        </div>
-        <div id="gap-summary" style="font-size:12.5px;color:var(--slate);line-height:1.7;margin:8px 0"></div>
-        <div id="gap-matrix"></div>
-        <div id="gap-results"></div>
       </div>
     </div>
   </div>
@@ -1314,7 +1278,6 @@ async function tryBridge(id, t) {
 function showBridge() {
   const b = BRIDGE.b, n = b.papers.length;
   $("#placeholder").classList.add("hidden");
-  $("#gap-panel").classList.add("hidden");
   $("#progress-panel").classList.add("hidden");
   $("#result-panel").classList.add("hidden");
   $("#bridge-panel").classList.remove("hidden");
@@ -1397,7 +1360,6 @@ function stopLive() {
 
 function startLive(id, t) {
   $("#placeholder").classList.add("hidden");
-  $("#gap-panel").classList.add("hidden");
   $("#progress-panel").classList.remove("hidden");
   $("#result-panel").classList.add("hidden");
   $("#btn-cancel-wrap").classList.remove("hidden");
@@ -1542,7 +1504,6 @@ function downloadText(name, text) {
 
 async function showResult(id, t, live = false) {
   $("#placeholder").classList.add("hidden");
-  $("#gap-panel").classList.add("hidden");
   if (!live) $("#progress-panel").classList.add("hidden");
   $("#bridge-panel").classList.add("hidden");
   const p = $("#result-panel");
@@ -1750,29 +1711,6 @@ function verdictCard(s) {
     <div class="vclaim">${s.claim}</div>
     ${(s.blocks || []).filter(Boolean).join("\n    ")}
     ${s.evidence || ""}</div>`;
-}
-
-/* 统计证据槽（P1-2 研究空白用）：检索式 + 计数表 + 年度分布，替代 PDF 截图。
- * spec: { formula, nA, nB, nAB, years:{2024:3,...}, note } */
-function statEvidenceHtml(spec) {
-  const years = spec.years || {};
-  const keys = Object.keys(years).map(Number).sort((a, b) => a - b);
-  const max = Math.max(1, ...keys.map(k => years[k]));
-  const bars = keys.map(k => {
-    const h = Math.round(years[k] / max * 34);
-    return `<span class="vst-bar" title="${k}: ${years[k]} 篇"><i style="height:${h}px"></i><em>${String(k).slice(2)}</em></span>`;
-  }).join("");
-  const rows = [
-    ["领域 A 独立命中", spec.nA],
-    ["领域 B 独立命中", spec.nB],
-    ["A × B 交叉命中", spec.nAB],
-  ].map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${v == null ? "—" : v}</b></td></tr>`).join("");
-  return `<div class="vstat">
-    <div class="vlvl"><b>统计证据</b>（OpenAlex 标题+摘要检索，口径固定可复现）</div>
-    ${spec.formula ? `<div class="vquote"><code>${esc(spec.formula)}</code></div>` : ""}
-    <table class="vst-tab">${rows}</table>
-    ${bars ? `<div class="vst-spark">${bars}</div><div class="vst-cap">年度分布（两位数年份）</div>` : ""}
-    ${spec.note ? `<div class="vst-cap">${esc(spec.note)}</div>` : ""}</div>`;
 }
 
 function vcCardHtml(v, paperTitle, quotes) {
@@ -3227,87 +3165,6 @@ function renderCmpBody() {
   }
   body.innerHTML = h;
 }
-
-/* ---------------- P1-2 选题雷达 ----------------
- * 两段式：/api/gap/scan 先出硬计数矩阵，/api/gap/report 再做LLM闸门与选题建议。
- * 与综述任务完全独立，不占用流水线；卡片复用 P0-2 的 verdictCard/statEvidenceHtml。 */
-let GAP_TOKEN = null;
-function gapShowPanel(msg) {
-  $("#placeholder").classList.add("hidden");
-  $("#progress-panel").classList.add("hidden");
-  $("#bridge-panel").classList.add("hidden");
-  $("#result-panel").classList.add("hidden");
-  $("#gap-panel").classList.remove("hidden");
-  if (msg !== undefined) $("#gap-status").textContent = msg;
-}
-async function gapScan() {
-  const btn = $("#gap-scan-btn");
-  const lines = $("#gap-pairs").value.split(/\n/)
-    .map(s => s.trim()).filter(Boolean).slice(0, 6);
-  if (!lines.length) { toast("请至少输入一行「领域A | 领域B」"); return; }
-  btn.disabled = true;
-  GAP_TOKEN = null;
-  $("#gap-summary").innerHTML = "";
-  $("#gap-matrix").innerHTML = "";
-  $("#gap-results").innerHTML = '<div class="empty" style="padding:16px">正在扫描 OpenAlex 计数矩阵…</div>';
-  gapShowPanel("扫描中：每个主题对会展开 3×3 个词形变体 + 同域对照（约 20–60 秒）");
-  try {
-    const scan = await api("/api/gap/scan", {
-      method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({pairs: lines}), timeoutMs: 300000,
-    });
-    GAP_TOKEN = scan.token;
-    gapRenderMatrix(scan);
-    gapShowPanel(`计数矩阵已完成（${scan.elapsed}s），正在生成选题建议…`);
-    const rep = await api("/api/gap/report", {
-      method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({token: GAP_TOKEN}), timeoutMs: 240000,
-    });
-    gapRenderCards(rep);
-    gapShowPanel(`完成：扫描 ${scan.elapsed}s + 报告 ${rep.elapsed}s · 闸门 ${rep.llm_gated} 组`);
-  } catch (e) {
-    $("#gap-results").innerHTML = `<div class="err-banner">选题扫描失败：${esc(e.message)}</div>`;
-    gapShowPanel("失败：" + e.message);
-  } finally { btn.disabled = false; }
-}
-function gapRenderMatrix(scan) {
-  $("#gap-matrix").innerHTML = scan.topics.map(t => {
-    const rows = (t.signals || []).slice(0, 6).map(s => {
-      const n = s.n_ab == null ? "—" : s.n_ab;
-      const rho = s.rho == null ? "—" : (s.rho * 100).toFixed(3) + "%";
-      return `<tr><td>${esc(s.a)} × ${esc(s.b)}</td><td>${esc(s.level)}</td><td>${n}</td><td>${rho}</td></tr>`;
-    }).join("");
-    return `<details class="expander"><summary>📊 ${esc(t.a)} × ${esc(t.b)} — ${(t.signals || []).length} 组组合${t.errors && t.errors.length ? " ⚠️" : ""}</summary>
-      <div class="exp-body"><table class="vst-tab"><tr><td>组合（前6组）</td><td>判级</td><td>命中</td><td>渗透率</td></tr>${rows}</table>
-      ${t.errors && t.errors.length ? `<div class="vmiss">计数异常：${esc(t.errors.join("；"))}</div>` : ""}</div></details>`;
-  }).join("");
-}
-function gapRenderCards(rep) {
-  const cards = rep.cards || [];
-  $("#gap-summary").innerHTML = cards.length
-    ? `共 <b>${cards.length}</b> 张判定卡（已剔除伪空白；红海作为反例保留）。每条都附检索式、计数与年度分布，可自行复现；“以这个选题开跑”会把组合词写回左侧并切到交叉模式。`
-    : "本次扫描没有通过合理性闸门的空白候选——这本身也是结论（避免把术语拼凑误报为空白）。可展开上面的统计矩阵自行核对。";
-  $("#gap-results").innerHTML = cards.length
-    ? `<div class="vgrid">${cards      .map(c => {
-        const spec = Object.assign({}, c, {evidence: statEvidenceHtml(c.evidence)});
-        const a = (c.meta[0] && c.meta[0].html) || "";
-        const parts = a.split(" × ");
-        const btn = `<div style="margin-top:10px"><button class="mini-btn gap-run" data-a="${esc(parts[0] || "")}" data-b="${esc(parts[1] || "")}">🚀 以这个选题开跑</button></div>`;
-        spec.blocks = (spec.blocks || []).concat(btn);
-        return verdictCard(spec);
-      }).join("")}</div>`
-    : '<div class="empty" style="padding:16px">无候选卡片</div>';
-  $("#gap-results").querySelectorAll(".gap-run").forEach(b => {
-    b.onclick = () => gapUseTopic(b.dataset.a, b.dataset.b);
-  });
-}
-function gapUseTopic(a, b) {
-  $("#topic").value = `${a} + ${b}`;
-  $("#mode").value = "mode3";
-  window.scrollTo({top: 0, behavior: "smooth"});
-  toast("已填入交叉主题并切到交叉模式；点「开始综述」即可进入流水线");
-}
-$("#gap-scan-btn").onclick = gapScan;
 
 /* tabs 切换（含懒加载标签页） */
 /* 侧栏收起/展开(2026-12-15): 收起后结果占满整个屏幕宽度 */
