@@ -38,7 +38,7 @@ import config
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 BASE = config.PROJECT_ROOT
 DATA = config.DATA_DIR
@@ -197,7 +197,10 @@ def _spawn(task: dict) -> subprocess.Popen:
            "--topic", task["topic"],
            "--top_k", str(task["top_k"]),
            "--mode", task["mode"],
-           "--years", str(task["years"])]
+           "--years", str(task["years"]),
+           # 状态文件是共享的，watcher靠task_id区分终态归属（防旧任务
+           # 遗留状态污染新任务的完成判定）
+           "--task_id", task["id"]]
     if task.get("fast"):
         cmd.append("--fast")
     proc = subprocess.Popen(cmd, cwd=BASE, stdout=logf, stderr=logf)
@@ -206,17 +209,44 @@ def _spawn(task: dict) -> subprocess.Popen:
 
 
 def _snapshot(task: dict, state: str) -> None:
-    """终态时把共享 data/output 的产物复制进 data/tasks/<id>/"""
+    """终态时把共享 data/output 的产物复制进 data/tasks/<id>/
+
+    2026-12-15修复: 旧版无条件拷贝——任务提前出错时共享区里还是
+    上一任务的旧产物，会被拷进来冒充本次成果（实测"产后护理"任务
+    1秒被误判完成，快照里全是上一个老龄化任务的报告）。现在只拷
+    mtime晚于本次提交时刻的文件（5秒容差，与_is_current_run_file
+    同一口径），旧残留一律不拷。"""
     d = _task_dir(task["id"])
     os.makedirs(d, exist_ok=True)
+    started = _run_started(task["id"])
     for name, path in _SNAPSHOT_FILES:
+        if not _is_current_run_file(path, started):
+            continue
         try:
-            if os.path.exists(path):
-                shutil.copy2(path, os.path.join(d, name))
+            shutil.copy2(path, os.path.join(d, name))
         except OSError:
             pass
     task["state"] = state
     task["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _reset_status(topic: str) -> None:
+    """把共享状态文件重置为running（新任务spawn前调用）。
+
+    根因（2026-12-15"秒出旧结果"实据）: pipeline_status.json跨任务
+    共享，worker从spawn到首次write_status有数秒解释器启动+import
+    窗口——期间新任务的watcher读到上一任务遗留的终态(done/error)，
+    任务被瞬间误判完成并快照旧产物。spawn前先重置，窗口关闭。"""
+    payload = {"state": "running", "stage": "排队",
+               "msg": "等待worker启动", "topic": topic,
+               "ts": time.strftime("%H:%M:%S")}
+    tmp = STATUS_FILE + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, STATUS_FILE)
+    except OSError:
+        pass  # 写不进也不阻断提交（watcher还有task_id校验兜底）
 
 
 def _read_status() -> dict:
@@ -323,8 +353,11 @@ def _watcher(task: dict) -> None:
         state = st.get("state")
         proc = task.get("_proc")
         # 状态文件出现终态，或进程已退出 → 收尾
+        # task_id校验(2026-12-15): 状态文件跨任务共享，必须确认终态
+        # 是本任务的worker写的——旧任务遗留状态/僵尸worker迟到写入
+        # 都不能作为本任务完成的依据（实测致"提交1秒就done+旧结果"）
         terminal = {"done", "error", "cancelled"}
-        if state in terminal:
+        if state in terminal and st.get("task_id") == task["id"]:
             _ACTIVE_PROCS.pop(task["id"], None)
             with _lock:
                 tasks = _load_tasks()
@@ -399,6 +432,7 @@ async def api_run(request: Request):
             "submitted_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         os.makedirs(_task_dir(tid), exist_ok=True)
+        _reset_status(topic)          # 清掉上一任务遗留的状态（见函数注释）
         tasks.insert(0, task)
         _save_tasks(tasks)
         proc = _spawn(task)
@@ -1378,6 +1412,36 @@ class TermExplainReq(BaseModel):
     category: str = "core"
 
 
+# ---- P1-2 选题雷达 ----
+class GapScanReq(BaseModel):
+    pairs: list[dict] = Field(default_factory=list)
+
+    @field_validator("pairs", mode="before")
+    @classmethod
+    def _normalize_pairs(cls, v):
+        """兼容三种输入：[{a,b}] / ["A|B"] / "A|B\\nC|D" """
+        if isinstance(v, str):
+            v = [x for x in re.split(r"[\n;]", v) if x.strip()]
+        out = []
+        for item in (v or [])[:6]:
+            if isinstance(item, dict):
+                a = str(item.get("a") or item.get("A") or "").strip()
+                b = str(item.get("b") or item.get("B") or "").strip()
+            else:
+                parts = str(item).split("|")
+                a = parts[0].strip()
+                b = parts[1].strip() if len(parts) > 1 else ""
+            if a and b:
+                out.append({"a": a[:60], "b": b[:60]})
+        if not out:
+            raise ValueError("请至少提供一组有效的 A | B 主题对")
+        return out
+
+
+class GapReportReq(BaseModel):
+    token: str
+
+
 @app.post("/api/term-explain")
 def api_term_explain(req: TermExplainReq, request: Request):
     """术语解释懒加载：词云请求不再生成 80 字解释（首屏 62s→约20s），
@@ -1421,6 +1485,38 @@ def api_term_explain(req: TermExplainReq, request: Request):
     except Exception as e:
         raise HTTPException(502, f"解释生成失败: {e}")
     return {"explanation": r.explanation}
+
+
+@app.post("/api/gap/scan")
+def api_gap_scan(req: GapScanReq, request: Request):
+    """P1-2 第一段：只做 OpenAlex 计数矩阵，不调用报告 LLM。
+
+    计数信号是硬证据，先落盘暂存（token 供 /api/gap/report 使用）。
+    变体规划会调用 1 次 LLM/主题对；LLM 挂了会降级为原词继续出硬数据。
+    """
+    _check_auth(request)
+    if str(BASE) not in sys.path:
+        sys.path.insert(0, str(BASE))
+    try:
+        import agents.gap_finder as _gap
+        return _gap.scan(req.pairs)
+    except Exception as e:
+        raise HTTPException(500, f"选题扫描失败: {e}")
+
+
+@app.post("/api/gap/report")
+def api_gap_report(req: GapReportReq, request: Request):
+    """P1-2 第二段：对低命中组合做合理性闸门，输出选题卡片规格。"""
+    _check_auth(request)
+    if str(BASE) not in sys.path:
+        sys.path.insert(0, str(BASE))
+    try:
+        import agents.gap_finder as _gap
+        return _gap.report(req.token)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    except Exception as e:
+        raise HTTPException(500, f"选题报告生成失败: {e}")
 
 
 # 静态前端（放在最后，避免吞掉 /api/*）

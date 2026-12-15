@@ -91,7 +91,8 @@ S2_API_BASE = f"{S2_ROOT}/paper/search"
 #   search/match  标题->S2 paperId 精确解析
 #   paper/{id}/references  参考文献列表（OpenAlex缺referenced_works时）
 S2_MATCH_BASE = f"{S2_ROOT}/paper/search/match"
-S2_FIELDS = "title,abstract,year,authors,externalIds,openAccessPdf,citationCount"
+S2_FIELDS = ("title,abstract,year,authors,paperId,externalIds,"
+             "openAccessPdf,citationCount")
 
 # arXiv官方API配置
 ARXIV_API_BASE = "http://export.arxiv.org/api/query"
@@ -295,7 +296,11 @@ def _openalex_search(kw: str, limit: int, year_from: int | None = None,
       - 用 title_and_abstract.search 收紧匹配（默认的search全文搜索太宽泛,
         "SNN训练"能匹配出AlphaFold这种毫不相关的论文）
       - open_access.is_oa=true 只留有OA全文的（后续步骤必须要PDF）
-      - 只检索arXiv托管的论文（下载成功率保障，见run()的说明）
+      - 2026-12-15非理工领域修复: 移除旧的"只检索arXiv托管论文"过滤
+        (primary_location.source.id:S4306400194)——医疗/历史/社科论文
+        全在期刊里，该过滤使非理工主题在本路必空。下载成功率改由
+        三层保障: arXiv副本论文强制走arxiv.org + PDF魔数校验 + 失败后
+        arXiv/OA双救援链
       - sort_mode 双路:
           "cited"     -> cited_by_count:desc  影响力路（经典论文）
           "relevance" -> relevance_score:desc 相关性路（主题精准匹配）
@@ -317,12 +322,6 @@ def _openalex_search(kw: str, limit: int, year_from: int | None = None,
         # _oa_title_query把逗号等分隔符替换为空格，词袋匹配不受影响
         f"title_and_abstract.search:{_oa_title_query(kw)}",
         "open_access.is_oa:true",
-        # 只检索arXiv托管的论文（source ID=S4306400194）——
-        # 数量保障的最终解(实测2026-09-03): 出版社直链403/HTML是
-        # 论文数量流失的主因，限定arXiv来源后下载成功率接近100%，
-        # "目标15篇只到手8篇"的问题从根源上解决。
-        # 代价: 检索池缩小为预印本(正式版也多在arXiv有副本，CS领域损失很小)
-        "primary_location.source.id:S4306400194",
     ]
     if year_from >= 2000:  # 合理的年份下限才加过滤
         filters.append(f"from_publication_date:{year_from}-01-01")
@@ -1382,8 +1381,14 @@ def _s2_search(kw: str, limit: int, year_from: int | None = None) -> list[PaperM
     年份过滤: S2的year参数支持区间格式"2021-2026"，
     与OpenAlex的from_publication_date等价。
 
-    只保留有arXiv编号且提供了摘要的论文
-    （本项目后续步骤需要从PDF提取全文，无法下载的论文没有价值）
+    收录标准（2026-12-15扩展，非理工领域修复）:
+      旧逻辑强制要求arXiv编号，但医疗/历史/社科论文几乎都没有
+      arXiv副本，导致非理工主题检索必空。现改为:
+      - arXiv论文: 照旧收录，pdf_url回落arxiv.org
+      - 非arXiv论文: 只要S2提供OA PDF直链(openAccessPdf.url)也收录
+        ——流水线必须下载PDF全文，OA直链已满足该前提。唯一ID用
+        S2 paperId（参照OpenAlex路径用W-ID作通用ID的先例）
+      - 既无arXiv编号也无OA直链的仍然跳过
 
     返回:
         PaperMeta列表；网络失败返回空列表（由上层切换兜底数据源）
@@ -1404,10 +1409,26 @@ def _s2_search(kw: str, limit: int, year_from: int | None = None) -> list[PaperM
 
     papers = []
     for item in data.get("data", []):
-        arxiv_id = (item.get("externalIds") or {}).get("ArXiv")
         abstract = item.get("abstract")
-        # 三项任一缺失都无法进入后续流程，直接跳过
-        if not arxiv_id or not abstract:
+        # 无摘要的元数据无法打相关性分，跳过
+        if not abstract:
+            continue
+        ext = item.get("externalIds") or {}
+        arxiv_id = ext.get("ArXiv")
+        oa_url = ((item.get("openAccessPdf") or {}).get("url") or "").strip()
+        if arxiv_id:
+            # arXiv论文: 优先OA直链（可能是出版社终稿），回落arXiv镜像
+            pdf_url = oa_url or f"https://arxiv.org/pdf/{arxiv_id}"
+        elif oa_url:
+            # 非arXiv论文: 有OA PDF直链即收录（医疗/历史/社科主通道）。
+            # 唯一ID: DOI可读性优先，缺DOI用S2 paperId兜底
+            pid = ext.get("DOI") or item.get("paperId") or ""
+            if not pid:
+                continue
+            arxiv_id = pid
+            pdf_url = oa_url
+        else:
+            # 既无arXiv编号也无OA直链: 流水线无法拿到PDF全文，没救
             continue
         papers.append(PaperMeta(
             arxiv_id=arxiv_id,
@@ -1415,7 +1436,7 @@ def _s2_search(kw: str, limit: int, year_from: int | None = None) -> list[PaperM
             authors=[a["name"] for a in (item.get("authors") or [])[:5]],
             year=item.get("year") or 0,
             abstract=abstract.replace("\n", " ").strip(),
-            pdf_url=f"https://arxiv.org/pdf/{arxiv_id}",  # 仍从arxiv下载
+            pdf_url=pdf_url,
             cited_by=item.get("citationCount") or 0,  # S2被引数（影响力信号）
         ))
     return papers
