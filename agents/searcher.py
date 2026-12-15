@@ -59,6 +59,7 @@ import llm_client
 import config
 import budget
 import cache
+import net_throttle   # arXiv主机级节流: 防429自伤风暴(2026-12-15)
 from models import SearchPlan, PaperMeta
 
 # 相关性评分的输出结构（局部使用，放这里就够了，不污染models.py）
@@ -988,16 +989,30 @@ def _arxiv_search_html(kw: str, limit: int) -> list[PaperMeta]:
     改走 https://arxiv.org/search/ 页面检索——实测API阻断期间
     主站页面仍可正常访问（2026-09-09: API三变体全reset、主站200）。
     """
-    try:
-        resp = _SESSION.get(
-            "https://arxiv.org/search/",
-            params={"query": kw, "searchtype": "all", "size": 50},
-            timeout=30, headers={"User-Agent": "literature-agent/0.1"})
-        resp.raise_for_status()
-    except Exception as e:
-        print(f"[检索Agent] arXiv HTML兜底失败: {e}")
-        return []
-    time.sleep(3)  # arXiv官方礼貌限速
+    # 全局闸门保证≥3秒间隔; 429/500指数退避后最多重试2次——
+    # 2026-12-15 Render实据: 连发几十条救援请求把自己打进429风暴
+    for attempt in range(3):
+        try:
+            net_throttle.arxiv_gate()
+            resp = _SESSION.get(
+                "https://arxiv.org/search/",
+                params={"query": kw, "searchtype": "all", "size": 50},
+                timeout=30, headers={"User-Agent": "literature-agent/0.1"})
+            resp.raise_for_status()
+            net_throttle.arxiv_reward()
+            break
+        except requests.HTTPError as e:
+            code = getattr(e.response, "status_code", 0) or 0
+            if code in (429, 500) and attempt < 2:
+                net_throttle.arxiv_penalize()
+                print(f"[检索Agent] arXiv HTML限流({code}), "
+                      f"指数退避后重试({attempt + 1}/2)...")
+                continue
+            print(f"[检索Agent] arXiv HTML兜底失败: {e}")
+            return []
+        except Exception as e:
+            print(f"[检索Agent] arXiv HTML兜底失败: {e}")
+            return []
 
     items = re.findall(r'<li class="arxiv-result">(.*?)</li>',
                        resp.text, re.S)
@@ -1061,8 +1076,15 @@ def _arxiv_request(params: dict) -> str | None:
         return _hit.get("_xml", "")
     try:
         _t0 = time.perf_counter()
+        net_throttle.arxiv_gate()   # 主机级节流(同HTML兜底)
         resp = _SESSION.get(ARXIV_API_BASE, params=params, timeout=30)
         resp.raise_for_status()
+        net_throttle.arxiv_reward()
+    except requests.HTTPError as e:
+        code = getattr(e.response, "status_code", 0) or 0
+        if code in (429, 500):
+            net_throttle.arxiv_penalize()
+        return None  # 失败不缓存（下次还会真实重试）
     except Exception:
         return None  # 失败不缓存（下次还会真实重试）
     cache.put(_ck, {"_xml": resp.text})
@@ -2092,6 +2114,7 @@ def _download_one(p: PaperMeta) -> bool:
         # （重置是瞬时的，多试几次总能碰上畅通窗口）
         for attempt in range(6):
             try:
+                net_throttle.arxiv_gate()   # 主下载同受主机级节流保护
                 resp = _SESSION.get(
                     p.pdf_url,
                     headers={"User-Agent": "literature-agent/0.1 (course project)"},
@@ -2152,6 +2175,7 @@ def _download_arxiv_by_id(p: PaperMeta, raw_id: str) -> bool:
     # 沿用主下载的重试逻辑（连接重置是常态）
     for attempt in range(6):
         try:
+            net_throttle.arxiv_gate()   # PDF主机同为arxiv.org, 同闸门
             r = _SESSION.get(rescue_url, timeout=60,
                              headers={"User-Agent": "literature-agent/0.1"})
             r.raise_for_status()
