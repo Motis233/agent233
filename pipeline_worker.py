@@ -56,13 +56,20 @@ class Cancelled(Exception):
 _status_lock = threading.Lock()
 
 
+# 本任务的服务端任务ID（server经--task_id传入）。写入状态文件供
+# server的watcher校验终态归属——状态文件跨任务共享，无此字段时旧
+# 任务遗留的done/error会被新任务的watcher误读（2026-12-15实据）
+_TASK_ID = ""
+
+
 def write_status(state: str, stage: str = "", msg: str = "", **extra):
     """原子性写状态文件(先写临时文件再替换, 防止读到半个JSON)。
 
     并行线程安全: 锁内完成 tmp写+替换; 即便磁盘/杀软瞬时占用导致
     写失败也只降级跳过——状态文件只是UI进度信号, 不值得赔上整跑。"""
     payload = {"state": state, "stage": stage, "msg": msg,
-               "ts": time.strftime("%H:%M:%S"), **extra}
+               "ts": time.strftime("%H:%M:%S"),
+               "task_id": _TASK_ID, **extra}
     tmp = STATUS_FILE + ".tmp"
     try:
         with _status_lock:
@@ -449,7 +456,11 @@ def main():
     ap.add_argument("--years", type=int, default=2)
     ap.add_argument("--fast", action="store_true",
                     help="快速模式: 每词5条+跳过引用链/经典注入/矛盾检测")
+    ap.add_argument("--task_id", default="",
+                    help="服务端任务ID（写入状态文件供watcher校验终态归属）")
     args = ap.parse_args()
+    global _TASK_ID
+    _TASK_ID = args.task_id
 
     # 清理上一轮的取消标志(每次启动都是新任务)
     if os.path.exists(CANCEL_FLAG):
