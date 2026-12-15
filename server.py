@@ -1306,6 +1306,20 @@ async def api_health():
     return {"ok": True, "app_password": bool(getattr(config, "APP_PASSWORD", ""))}
 
 
+# 部署探针（2026-12-15）：云端 /log 路由 404 但代码里明明存在，怀疑 Render
+# 跑的是旧构建。每次推送时递增此标记，用户访问 /api/version 即可确认
+# 云端 build 是否包含最新代码（无需 git，容器内未必有 .git）。
+BUILD_TAG = "2026-12-15c"
+_BOOT_TIME = time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+@app.get("/api/version")
+async def api_version():
+    """部署探针：返回构建标记与进程启动时间，核对云端部署版本"""
+    return {"build_tag": BUILD_TAG, "boot_time": _BOOT_TIME,
+            "log_route": "registered"}
+
+
 class GlossaryReq(BaseModel):
     topic: str
     identity: str = "研究生"
