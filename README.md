@@ -16,7 +16,7 @@ pinned: false
 研究时间轴 / 语义关系图谱。
 
 > 课程项目：组装现有模型（LLM API）成智能体，**不训练任何新模型**。
-> 代码规模：29 个 Python 模块 + 单页前端，约 **16000 行**。
+> 代码规模：28 个 Python 模块 + 单页前端（约3250行），合计约 **16000 行**。
 
 ---
 
@@ -40,8 +40,9 @@ pinned: false
 
 ```
 ┌────────────────────────────────────────────────────┐
-│ 前端层  static/index.html（单页应用，约3200行）      │
+│ 前端层  static/index.html（单页应用，约3250行）      │
 │   14个功能标签页 · 分段展示 · 星图交互 · 证据穿透弹窗 │
+│   侧栏可收起(结果全屏) · 里程碑一键跳PDF原文核对     │
 ├────────────────────────────────────────────────────┤
 │ 服务编排层  server.py + pipeline_worker.py          │
 │   FastAPI 27个端点 · 任务注册表/快照 · SSE实时进度   │
@@ -74,8 +75,8 @@ pinned: false
 
 | Agent | 文件 | 输入 → 输出 | 关键机制 |
 |---|---|---|---|
-| **规划** | planner.py (88行) | 主题字符串 → SearchPlan | LLM 分解出3-5组检索词 + 经典论文精确标题清单（这些标题不含现代检索词，供反查收录） |
-| **检索** | searcher.py (2624行) | SearchPlan → PaperMeta列表(含PDF) | 四路召回：OpenAlex影响力/相关性双路、arXiv关键词、引用链挖掘（共被引≥3判经典+雪球扩展二级挖掘）、LLM先验标题反查；RRF融合+四路加权排序(相关性45%+RRF20%+影响力15%+引用链20%)；PDF 6线程下载；OpenAlex风暴熔断 |
+| **规划** | planner.py (108行) | 主题字符串 → SearchPlan | LLM 分解出4-6组检索词 + 经典论文精确标题清单（这些标题不含现代检索词，供反查收录）；**领域自适应提示词**——理工用工具/基准命名、医疗用医学术语+研究设计、历史社科用伞词/同义词/时代地域限定 |
+| **检索** | searcher.py (2645行) | SearchPlan → PaperMeta列表(含PDF) | 四路召回：OpenAlex影响力/相关性双路、arXiv关键词、引用链挖掘（共被引≥3判经典+雪球扩展二级挖掘）、LLM先验标题反查；RRF融合+四路加权排序(相关性45%+RRF20%+影响力15%+引用链20%)；PDF 6线程下载；OpenAlex风暴熔断；期刊论文(无arXiv编号但有OA直链)照常收录 |
 | **提取** | extractor.py (309行) | PDF → PaperCard | 版面感知解析（双栏PDF按阅读序重组）、公式段落清理（符号密度>0.3剔除）、声明+原文逐字引用（防幻觉基石） |
 | **审查** | reviewer.py (720行) | PaperCard → ReviewResult + 幻觉率 | ★核心创新·三级核验：①数值程序校验（声明百分比必须在摘录逐字出现，零LLM成本）②程序引用对齐（归一化精确+滑窗模糊匹配，抓伪造引用）③LLM原子事实核验（声明拆成原子事实逐条判定四选一，支持异构多模型投票——多数决+分歧标注"待人工复核"）；abstained/失败绝不计为幻觉（核验失败≠证实造假） |
 | **综合** | synthesizer.py (576行) | 核验后卡片 → final_report.md + 表格 + 引用图谱 | 只采用核验通过声明生成综述；pyvis交互图谱，CDN引用替换为本地内联（断网可渲染），GBK写盘兜底 |
@@ -176,8 +177,8 @@ python -m uvicorn server:app --host 0.0.0.0 --port 7860
 
 | 文件 | 行数 | 职责与关键机制 |
 |---|---|---|
-| [server.py](server.py) | 1441 | **FastAPI后端+任务管理（主入口）**。27个API端点：任务注册表(data/tasks.json持久化)、每任务快照目录(data/tasks/{id}/，终态自动归档产物)、SSE实时进度流(/stream：日志行+状态变化+**分段产物就绪事件**)、运行中任务/result返回已就绪产物子集(mtime门禁防上一次运行串台)、问答/拒答测试/综述/AI助手/证据穿透/全文搜索/Word导出/词云。三层死亡检测根治僵尸任务 |
-| [pipeline_worker.py](pipeline_worker.py) | 515 | **流水线子进程**（UI启动Popen，与页面解耦）。阶段编排：规划→检索(提取池提前启动,下载↔提取重叠)→审查(10线程)→综合+矛盾(并行)→证据定位→尾部三段并行(综述总结/盲区/时间轴)→语义边(依赖时间轴)。取消标志检查、全局时间预算、状态文件**线程锁**(并行log竞态防护)、分段ready事件 |
+| [server.py](server.py) | 1475 | **FastAPI后端+任务管理（主入口）**。27个API端点：任务注册表(data/tasks.json持久化)、每任务快照目录(data/tasks/{id}/，终态自动归档产物)、SSE实时进度流(/stream：日志行+状态变化+**分段产物就绪事件**)、运行中任务/result返回已就绪产物子集(mtime门禁+状态文件task_id防上一次运行串台)、问答/拒答测试/综述/AI助手/证据穿透/全文搜索/Word导出/词云。三层死亡检测根治僵尸任务 |
+| [pipeline_worker.py](pipeline_worker.py) | 526 | **流水线子进程**（UI启动Popen，与页面解耦）。阶段编排：规划→检索(提取池提前启动,下载↔提取重叠)→审查(10线程)→综合+矛盾(并行)→证据定位→尾部三段并行(综述总结/盲区/时间轴)→语义边(依赖时间轴)。取消标志检查、全局时间预算、状态文件**线程锁**(并行log竞态防护)、分段ready事件 |
 | [config.py](config.py) | 274 | 配置中心。密钥全部从.env读（无硬编码）；LLM端点族(主/备用/核验/投票)、版面感知解析开关、LLM缓存/超时/重试、全局预算分钟数 |
 | [models.py](models.py) | 418 | Pydantic数据契约。SearchPlan/PaperMeta/PaperCard/ReviewVerdict/原子事实判定等——Agent间传递的强类型结构；字段顺序即生成顺序（reason前置做思维链） |
 | [llm_client.py](llm_client.py) | 457 | LLM调用统一封装。多端点客户端+冷却表（429/5xx/超时标记冷却换端点，认证错误直接切换）、SHA1消息指纹缓存键（按端点名隔离，核验与生成不串缓存）、用量统计（token/调用数/故障转移，成本分析数据源）、chat_stream流式输出 |
@@ -192,8 +193,8 @@ python -m uvicorn server:app --host 0.0.0.0 --port 7860
 
 | 文件 | 行数 | 职责与关键机制 |
 |---|---|---|
-| [agents/planner.py](agents/planner.py) | 88 | 规划Agent：主题→SearchPlan（检索词+经典标题清单+筛选标准） |
-| [agents/searcher.py](agents/searcher.py) | 2624 | 检索Agent（最大单模块）。OpenAlex双路并行、引用链共被引挖掘+雪球扩展、LLM先验标题反查（标题相似度≥0.85才收录，防虚构）、RRF四路加权、PDF六线程下载、OpenAlex风暴熔断（累计429超阈值冷却）、分批LLM相关性打分 |
+| [agents/planner.py](agents/planner.py) | 108 | 规划Agent：主题→SearchPlan（检索词+经典标题清单+筛选标准）；提示词领域自适应（理工/医疗/历史社科三套策略） |
+| [agents/searcher.py](agents/searcher.py) | 2645 | 检索Agent（最大单模块）。OpenAlex双路并行、引用链共被引挖掘+雪球扩展、LLM先验标题反查（标题相似度≥0.85才收录，防虚构）、RRF四路加权、PDF六线程下载、OpenAlex风暴熔断（累计429超阈值冷却）、分批LLM相关性打分；**非理工领域适配**——期刊论文(无arXiv编号但有OA直链)照常收录，医疗/历史/社科召回归零已修复 |
 | [agents/extractor.py](agents/extractor.py) | 309 | 提取Agent。PyMuPDF版面感知解析（FakePage双栏重组）、公式段落三重条件清理（长度+符号密度+虚词数）、声明带逐字引用输出 |
 | [agents/reviewer.py](agents/reviewer.py) | 720 | **审查Agent（核心创新）**。三级核验（数值程序校验→程序引用对齐→LLM原子事实）+页码反查索引+归一化断词恢复+异构端点/多模型投票聚合（无多数取最严+待人工复核标注） |
 | [agents/synthesizer.py](agents/synthesizer.py) | 576 | 综合Agent。综述报告（只采用核验通过声明）、方法对比表格、pyvis引用图谱（vis.js本地内联+GBK兜底） |
@@ -210,7 +211,7 @@ python -m uvicorn server:app --host 0.0.0.0 --port 7860
 
 | 文件 | 行数/大小 | 职责与关键机制 |
 |---|---|---|
-| [static/index.html](static/index.html) | 3229 | **前端单页应用**（原生JS无框架）。14个标签页；SSE消费（日志/状态/**分段ready事件→增量渲染对应标签页**，未就绪段"生成中"占位）；vis-network星图交互（前因后果遍历面板/年代缩放/拖拽）；证据穿透弹窗；localStorage笔记与对比阅读；词云懒加载 |
+| [static/index.html](static/index.html) | 3247 | **前端单页应用**（原生JS无框架）。14个标签页；SSE消费（日志/状态/**分段ready事件→增量渲染对应标签页**，未就绪段"生成中"占位）；vis-network星图交互（前因后果遍历面板/年代缩放/拖拽）；**里程碑「📄 原文核对」一键切到论文原文标签打开PDF第1页**（外部经典无本地PDF时明确提示）；界面紧凑化（统计条单行/iframe自适应视口/整页滚动/侧栏收起结果全屏）；证据穿透弹窗；localStorage笔记与对比阅读；词云懒加载 |
 | assets/vis-network.min.js/.css | ~900KB | 图谱本地库（断网可用，无CDN依赖） |
 
 ### benchmarks/ — 评测资产
