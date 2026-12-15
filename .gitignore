@@ -44,5 +44,11 @@ test_*.py
 .workbuddy/
 midterm_report/
 
+# 本地临时脚本与素材（下划线前缀=个人调试用，不入仓库）
+_*.py
+demo_shots/
+benchmarks/labeling_docs/
+benchmarks/benchmark_cases_bak_*.json
+
 # ---- IDE 本地配置 ----
 .trae/
