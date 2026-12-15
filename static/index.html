@@ -2619,6 +2619,7 @@ function tlPaint() {
         🔥被引 ${m.cited_by} · 🕸检索集内被引 ${m.in_degree}</div>
       ${m.abstract ? `<details><summary style="cursor:pointer;font-size:.75rem;color:var(--brand)">摘要</summary>
         <div style="font-size:.76rem;color:var(--slate);line-height:1.5;margin-top:4px">${esc(m.abstract)}…</div></details>` : ""}
+      <div style="margin-top:6px"><button class="mini-btn" onclick="openMilestonePdf('${esc(m.id)}', ${m.ext ? 1 : 0})">📄 原文核对</button></div>
     </div>`;
   }).join("");
 
@@ -3103,6 +3104,44 @@ function quoteNote(id, page, snippet) {
   $("#note-page").value = page;
   $("#note-quote").value = decodeURIComponent(snippet);
   jumpPage(id, page);
+}
+
+/* ---- 时间轴 → PDF原文核对（2026-12-15）----
+   点击里程碑卡片「📄 原文核对」：切到论文原文标签页, 等待阅读器
+   就绪后定位该论文PDF第1页。外部经典(ext)未参与检索下载、无本地
+   PDF, 明确提示而不是给出404。 */
+async function openMilestonePdf(id, ext) {
+  // 标题从里程碑数据反查（避免onclick内嵌标题字符串的引号转义问题）
+  const m = (TL.milestones || []).find(x => x.id === id);
+  const title = m ? m.title : id;
+  if (ext) {
+    toast(`《${title}》是外部奠基经典（引用链挖掘引入，未参与检索下载），本地无PDF原文`);
+    return;
+  }
+  // 1) 程序化切到「论文原文」标签（复用其onclick: 切换显隐+触发renderReader）
+  const btn = document.querySelector('.tabs button[data-tab="reader"]');
+  if (!btn) { toast("未找到论文原文标签"); return; }
+  btn.click();
+  // 2) renderReader是async(需拉取/api/pdfs): 轮询等iframe就绪(3秒超时)
+  const t0 = Date.now();
+  while (!$("#reader-frame") && Date.now() - t0 < 3000) {
+    await new Promise(r => setTimeout(r, 60));
+  }
+  const frame = $("#reader-frame");
+  if (!frame) { toast("原文阅读器加载失败，请重试"); return; }
+  // 3) 确认该里程碑论文确有本地PDF
+  let ids = [];
+  try { ids = (await api("/api/pdfs")).ids || []; } catch (e) {}
+  if (!ids.includes(id)) {
+    toast(`《${title}》无本地PDF（检索时未下载成功）`);
+    return;
+  }
+  // 4) 定位并打开(第1页起核对)
+  $("#reader-sel").value = id;
+  readerId = id;
+  updateReader();
+  frame.src = `/api/pdf/${id}${pwq()}#page=1`;
+  toast(`已打开原文PDF: 《${title}》——请逐页核对时间轴信息`);
 }
 
 /* ---- 标签: 对比阅读（双文献并排卡片） ---- */
