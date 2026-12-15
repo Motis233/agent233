@@ -21,7 +21,7 @@ class SearchPlan(BaseModel):
     """规划Agent把用户输入的研究主题分解成的检索计划"""
     topic: str = Field(description="用户输入的原始研究主题")
     keywords: list[str] = Field(
-        description="3-5组不同角度的英文检索词（arXiv是英文库）",
+        description="3-6组不同角度的英文检索词（学术数据库均为英文库）",
         min_length=1, max_length=8,
     )
     classic_titles: list[str] = Field(

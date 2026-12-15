@@ -197,7 +197,10 @@ def _spawn(task: dict) -> subprocess.Popen:
            "--topic", task["topic"],
            "--top_k", str(task["top_k"]),
            "--mode", task["mode"],
-           "--years", str(task["years"])]
+           "--years", str(task["years"]),
+           # 状态文件是共享的，watcher靠task_id区分终态归属（防旧任务
+           # 遗留状态污染新任务的完成判定）
+           "--task_id", task["id"]]
     if task.get("fast"):
         cmd.append("--fast")
     proc = subprocess.Popen(cmd, cwd=BASE, stdout=logf, stderr=logf)
@@ -206,17 +209,44 @@ def _spawn(task: dict) -> subprocess.Popen:
 
 
 def _snapshot(task: dict, state: str) -> None:
-    """终态时把共享 data/output 的产物复制进 data/tasks/<id>/"""
+    """终态时把共享 data/output 的产物复制进 data/tasks/<id>/
+
+    2026-12-15修复: 旧版无条件拷贝——任务提前出错时共享区里还是
+    上一任务的旧产物，会被拷进来冒充本次成果（实测"产后护理"任务
+    1秒被误判完成，快照里全是上一个老龄化任务的报告）。现在只拷
+    mtime晚于本次提交时刻的文件（5秒容差，与_is_current_run_file
+    同一口径），旧残留一律不拷。"""
     d = _task_dir(task["id"])
     os.makedirs(d, exist_ok=True)
+    started = _run_started(task["id"])
     for name, path in _SNAPSHOT_FILES:
+        if not _is_current_run_file(path, started):
+            continue
         try:
-            if os.path.exists(path):
-                shutil.copy2(path, os.path.join(d, name))
+            shutil.copy2(path, os.path.join(d, name))
         except OSError:
             pass
     task["state"] = state
     task["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _reset_status(topic: str) -> None:
+    """把共享状态文件重置为running（新任务spawn前调用）。
+
+    根因（2026-12-15"秒出旧结果"实据）: pipeline_status.json跨任务
+    共享，worker从spawn到首次write_status有数秒解释器启动+import
+    窗口——期间新任务的watcher读到上一任务遗留的终态(done/error)，
+    任务被瞬间误判完成并快照旧产物。spawn前先重置，窗口关闭。"""
+    payload = {"state": "running", "stage": "排队",
+               "msg": "等待worker启动", "topic": topic,
+               "ts": time.strftime("%H:%M:%S")}
+    tmp = STATUS_FILE + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, STATUS_FILE)
+    except OSError:
+        pass  # 写不进也不阻断提交（watcher还有task_id校验兜底）
 
 
 def _read_status() -> dict:
@@ -323,8 +353,11 @@ def _watcher(task: dict) -> None:
         state = st.get("state")
         proc = task.get("_proc")
         # 状态文件出现终态，或进程已退出 → 收尾
+        # task_id校验(2026-12-15): 状态文件跨任务共享，必须确认终态
+        # 是本任务的worker写的——旧任务遗留状态/僵尸worker迟到写入
+        # 都不能作为本任务完成的依据（实测致"提交1秒就done+旧结果"）
         terminal = {"done", "error", "cancelled"}
-        if state in terminal:
+        if state in terminal and st.get("task_id") == task["id"]:
             _ACTIVE_PROCS.pop(task["id"], None)
             with _lock:
                 tasks = _load_tasks()
@@ -399,6 +432,7 @@ async def api_run(request: Request):
             "submitted_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         os.makedirs(_task_dir(tid), exist_ok=True)
+        _reset_status(topic)          # 清掉上一任务遗留的状态（见函数注释）
         tasks.insert(0, task)
         _save_tasks(tasks)
         proc = _spawn(task)
