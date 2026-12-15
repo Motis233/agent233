@@ -1412,36 +1412,6 @@ class TermExplainReq(BaseModel):
     category: str = "core"
 
 
-# ---- P1-2 选题雷达 ----
-class GapScanReq(BaseModel):
-    pairs: list[dict] = Field(default_factory=list)
-
-    @field_validator("pairs", mode="before")
-    @classmethod
-    def _normalize_pairs(cls, v):
-        """兼容三种输入：[{a,b}] / ["A|B"] / "A|B\\nC|D" """
-        if isinstance(v, str):
-            v = [x for x in re.split(r"[\n;]", v) if x.strip()]
-        out = []
-        for item in (v or [])[:6]:
-            if isinstance(item, dict):
-                a = str(item.get("a") or item.get("A") or "").strip()
-                b = str(item.get("b") or item.get("B") or "").strip()
-            else:
-                parts = str(item).split("|")
-                a = parts[0].strip()
-                b = parts[1].strip() if len(parts) > 1 else ""
-            if a and b:
-                out.append({"a": a[:60], "b": b[:60]})
-        if not out:
-            raise ValueError("请至少提供一组有效的 A | B 主题对")
-        return out
-
-
-class GapReportReq(BaseModel):
-    token: str
-
-
 @app.post("/api/term-explain")
 def api_term_explain(req: TermExplainReq, request: Request):
     """术语解释懒加载：词云请求不再生成 80 字解释（首屏 62s→约20s），
@@ -1485,38 +1455,6 @@ def api_term_explain(req: TermExplainReq, request: Request):
     except Exception as e:
         raise HTTPException(502, f"解释生成失败: {e}")
     return {"explanation": r.explanation}
-
-
-@app.post("/api/gap/scan")
-def api_gap_scan(req: GapScanReq, request: Request):
-    """P1-2 第一段：只做 OpenAlex 计数矩阵，不调用报告 LLM。
-
-    计数信号是硬证据，先落盘暂存（token 供 /api/gap/report 使用）。
-    变体规划会调用 1 次 LLM/主题对；LLM 挂了会降级为原词继续出硬数据。
-    """
-    _check_auth(request)
-    if str(BASE) not in sys.path:
-        sys.path.insert(0, str(BASE))
-    try:
-        import agents.gap_finder as _gap
-        return _gap.scan(req.pairs)
-    except Exception as e:
-        raise HTTPException(500, f"选题扫描失败: {e}")
-
-
-@app.post("/api/gap/report")
-def api_gap_report(req: GapReportReq, request: Request):
-    """P1-2 第二段：对低命中组合做合理性闸门，输出选题卡片规格。"""
-    _check_auth(request)
-    if str(BASE) not in sys.path:
-        sys.path.insert(0, str(BASE))
-    try:
-        import agents.gap_finder as _gap
-        return _gap.report(req.token)
-    except ValueError as e:
-        raise HTTPException(404, str(e))
-    except Exception as e:
-        raise HTTPException(500, f"选题报告生成失败: {e}")
 
 
 # 静态前端（放在最后，避免吞掉 /api/*）
